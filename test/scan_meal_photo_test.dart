@@ -56,7 +56,11 @@ Future<Uint8List> _prepared(Uint8List photo) async => _preparedBytes;
 final _sentImages = <String>[];
 
 /// A signed-in session whose backend answers the food search with nothing and /me/meals/photo with [photo].
-Future<Session> _session(Future<http.Response> Function() photo) async {
+/// [other] answers every other request; by default an empty list.
+Future<Session> _session(
+  Future<http.Response> Function() photo, {
+  Future<http.Response> Function(http.Request request)? other,
+}) async {
   _sentImages.clear();
   final session = Session(
     store: MemorySessionStore({'auth_token': 'test-token', 'auth_user': jsonEncode(_user)}),
@@ -67,6 +71,7 @@ Future<Session> _session(Future<http.Response> Function() photo) async {
           _sentImages.add((jsonDecode(request.body) as Map<String, dynamic>)['image'] as String);
           return photo();
         }
+        if (other != null) return other(request);
         return http.Response(jsonEncode({'items': <Object>[], 'limit': 30, 'offset': 0}), 200);
       }),
     ),
@@ -163,6 +168,159 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Choose from gallery'), findsOneWidget);
     expect(find.text('Nope.'), findsNothing);
+  });
+
+  testWidgets('opens on the Photo tab', (tester) async {
+    final session = await _session(() async => http.Response(jsonEncode(_oneItem), 200));
+    await tester.pumpWidget(
+      SessionScope(
+        session: session,
+        child: MaterialApp(home: ScanMealScreen(recoverLostPhoto: () async => null)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Take photo'), findsOneWidget);
+    expect(find.text('Choose from gallery'), findsOneWidget);
+  });
+
+  testWidgets('a result that finishes on another tab waits behind View result', (tester) async {
+    final release = Completer<void>();
+    final session = await _session(() async {
+      await release.future;
+      return http.Response(jsonEncode(_oneItem), 200);
+    });
+    await tester.pumpWidget(
+      SessionScope(
+        session: session,
+        child: MaterialApp(
+          home: ScanMealScreen(
+            pickImage: (_) async => XFile.fromData(_png, name: 'meal.jpg'),
+            preparePhoto: _prepared,
+            recoverLostPhoto: () async => null,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choose from gallery'));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.text('Search'));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    release.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(PhotoResultScreen), findsNothing, reason: 'the result must not open over the Search tab');
+
+    await tester.tap(find.text('Photo'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('View result'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PhotoResultScreen), findsOneWidget);
+  });
+
+  testWidgets('adding a food on Search keeps a running photo analysis', (tester) async {
+    final release = Completer<void>();
+    const tempe = {
+      'id': 'MK021',
+      'name': 'Tempe goreng',
+      'category': 'plant-based side dish',
+      'serving': '1 potong (50 g)',
+      'serving_grams': 50,
+      'calories_kcal': 118,
+      'protein_g': 9,
+      'carbs_g': 4,
+      'fat_g': 8,
+      'fiber_g': 1,
+      'labels': <String>[],
+    };
+    final session = await _session(
+      () async {
+        await release.future;
+        return http.Response(jsonEncode(_oneItem), 200);
+      },
+      other: (r) async => r.method == 'POST' && r.url.path == '/api/v1/me/meals'
+          ? http.Response(
+              jsonEncode({
+                'id': 9,
+                'logged_on': '2026-11-06',
+                'meal_time': 'lunch',
+                'food_id': 'MK021',
+                'name': 'Tempe goreng',
+                'category': 'plant-based side dish',
+                'servings': 1,
+                'calories_kcal': 118,
+                'protein_g': 9,
+                'carbs_g': 4,
+                'fat_g': 8,
+                'labels': <String>[],
+              }),
+              201,
+            )
+          : http.Response(
+              jsonEncode({
+                'items': [tempe],
+                'limit': 30,
+                'offset': 0,
+              }),
+              200,
+            ),
+    );
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      SessionScope(
+        session: session,
+        child: MaterialApp(
+          navigatorKey: navigator,
+          home: const Scaffold(body: Text('home')),
+        ),
+      ),
+    );
+    navigator.currentState!.push(
+      MaterialPageRoute<void>(
+        builder: (_) => ScanMealScreen(
+          pickImage: (_) async => XFile.fromData(_png, name: 'meal.jpg'),
+          preparePhoto: _prepared,
+          recoverLostPhoto: () async => null,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Choose from gallery'));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.text('Search'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tempe goreng'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Add to '));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ScanMealScreen), findsOneWidget, reason: 'Scan Meal must stay open while a photo is analysing');
+    expect(find.textContaining('Added to'), findsOneWidget);
+
+    release.complete();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Photo'));
+    await tester.pumpAndSettle();
+    expect(find.text('View result'), findsOneWidget);
+  });
+
+  testWidgets('a photo lost to a low-memory restart is analysed on return', (tester) async {
+    final session = await _session(() async => http.Response(jsonEncode(_oneItem), 200));
+    await tester.pumpWidget(
+      SessionScope(
+        session: session,
+        child: MaterialApp(
+          home: ScanMealScreen(
+            preparePhoto: _prepared,
+            recoverLostPhoto: () async => XFile.fromData(_png, name: 'lost.jpg'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(PhotoResultScreen), findsOneWidget);
+    expect(_sentImages, [base64Encode(_preparedBytes)]);
   });
 
   testWidgets('leaving during analysis does not open the result', (tester) async {

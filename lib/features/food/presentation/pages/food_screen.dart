@@ -327,17 +327,17 @@ class _MacroRow extends StatelessWidget {
   _ => (Icons.lunch_dining_outlined, AppColors.green, AppColors.greenSoft),
 };
 
+/// The second line of a diary row: macros, then the weight of photo items or the servings when not 1.
+String mealLogDetails(MealLog m) =>
+    'P ${fmtNum(m.proteinG)} g · C ${fmtNum(m.carbsG)} g · F ${fmtNum(m.fatG)} g'
+    '${m.grams != null ? ' · ${fmtNum(m.grams!)} ${m.unit}' : (m.servings == 1 ? '' : ' · ${fmtNum(m.servings, decimals: 1)}×')}';
+
 class _MealCard extends StatelessWidget {
   const _MealCard({required this.title, required this.items, required this.onDelete});
 
   final String title;
   final List<MealLog> items;
   final ValueChanged<MealLog> onDelete;
-
-  /// Photo items show their weight; others show servings when not 1.
-  static String _macros(MealLog m) =>
-      'P ${fmtNum(m.proteinG)} g · C ${fmtNum(m.carbsG)} g · F ${fmtNum(m.fatG)} g'
-      '${m.grams != null ? ' · ${fmtNum(m.grams!)} g' : (m.servings == 1 ? '' : ' · ${fmtNum(m.servings, decimals: 1)}×')}';
 
   @override
   Widget build(BuildContext context) {
@@ -380,7 +380,7 @@ class _MealCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(m.name, style: ts(14, FontWeight.w600)),
-                        Text(_macros(m), style: ts(12, FontWeight.w400, AppColors.muted)),
+                        Text(mealLogDetails(m), style: ts(12, FontWeight.w400, AppColors.muted)),
                       ],
                     ),
                   ),

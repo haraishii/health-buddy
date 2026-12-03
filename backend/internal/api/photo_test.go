@@ -79,6 +79,31 @@ func TestParsePhotoAnswerEmpty(t *testing.T) {
 	}
 }
 
+func TestParsePhotoAnswerDrinkUnit(t *testing.T) {
+	items, _, err := parsePhotoAnswer(`[{"name_id":"es teh manis","grams":250,"kcal":90,"is_drink":true},` +
+		`{"name_id":"nasi putih","grams":100,"kcal":130}]`)
+	if err != nil || len(items) != 2 {
+		t.Fatalf("items = %+v, err = %v", items, err)
+	}
+	if items[0].Unit != "ml" || items[1].Unit != "g" {
+		t.Fatalf("units = %q, %q; want ml, g", items[0].Unit, items[1].Unit)
+	}
+}
+
+func TestPickMatchesDrinkUnit(t *testing.T) {
+	foods := []Food{
+		{ID: "MK004", Name: "Es teh manis", Category: "drink", ServingGrams: 250, CaloriesKcal: 90},
+		{ID: "MK011", Name: "Nasi putih", Category: "staple", ServingGrams: 100, CaloriesKcal: 130},
+	}
+	got := pickMatches([]photoItem{
+		{NameID: "es teh manis", Name: "es teh manis", Grams: 250, Unit: "g"}, // the model forgot is_drink
+		{NameID: "nasi putih", Name: "nasi putih", Grams: 100, Unit: "ml"},    // the model wrongly said drink
+	}, foods)
+	if got[0].Unit != "ml" || got[1].Unit != "g" {
+		t.Fatalf("units = %q, %q; the database category must decide (ml, g)", got[0].Unit, got[1].Unit)
+	}
+}
+
 func TestNormalizeFoodName(t *testing.T) {
 	if got := normalizeFoodName("  Nasi   Putih. "); got != "nasi putih" {
 		t.Fatalf("got %q", got)
@@ -172,6 +197,8 @@ func TestAnalyzeMealPhotoHandler(t *testing.T) {
 		{"slow model", slow, jpeg, http.StatusGatewayTimeout, "Photo analysis took too long. Try again or add the food manually."},
 		{"unreadable answer", answer("sorry"), jpeg, http.StatusBadGateway, "Photo analysis failed. Try again or add the food manually."},
 		{"no food", answer(`{"items":[],"unrecognized":["a selfie"]}`), jpeg, http.StatusOK, `"items":[]`},
+		// No database here (s.db is nil): the analysis must still come back, as AI estimates.
+		{"database unavailable", answer(fencedRice), jpeg, http.StatusOK, `"source":"ai"`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := &Server{cfg: config.Config{OllamaVisionTimeout: 50 * time.Millisecond}}
@@ -192,7 +219,8 @@ func TestAnalyzeMealPhotoHandler(t *testing.T) {
 func TestLogRequestsKeepsWriteDeadline(t *testing.T) {
 	errs := make(chan error, 1)
 	srv := httptest.NewServer((&Server{}).logRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		errs <- http.NewResponseController(w).SetWriteDeadline(time.Now().Add(time.Minute))
+		rc := http.NewResponseController(w)
+		errs <- errors.Join(rc.SetReadDeadline(time.Now().Add(time.Minute)), rc.SetWriteDeadline(time.Now().Add(time.Minute)))
 	})))
 	defer srv.Close()
 	resp, err := http.Get(srv.URL)
@@ -202,6 +230,35 @@ func TestLogRequestsKeepsWriteDeadline(t *testing.T) {
 	resp.Body.Close()
 	if err := <-errs; err != nil {
 		t.Fatalf("SetWriteDeadline through logRequests: %v", err)
+	}
+}
+
+func TestRecognizeMealRetriesOnce(t *testing.T) {
+	reply := func(w http.ResponseWriter, content string) {
+		json.NewEncoder(w).Encode(map[string]any{"message": map[string]string{"role": "assistant", "content": content}})
+	}
+
+	calls := 0
+	s := visionServer(t, time.Second, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			reply(w, "sorry, here you go")
+			return
+		}
+		reply(w, fencedRice)
+	})
+	res, err := s.recognizeMeal(context.Background(), "aGk=")
+	if err != nil || len(res.Items) != 1 || calls != 2 {
+		t.Fatalf("items %d, err %v, calls %d; want 1 item after 2 calls", len(res.Items), err, calls)
+	}
+
+	calls = 0
+	s = visionServer(t, time.Second, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		reply(w, "sorry")
+	})
+	if _, err := s.recognizeMeal(context.Background(), "aGk="); !errors.Is(err, errPhotoFailed) || calls != 2 {
+		t.Fatalf("err %v, calls %d; want errPhotoFailed after exactly 2 calls", err, calls)
 	}
 }
 

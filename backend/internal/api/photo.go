@@ -25,10 +25,11 @@ import (
 // photoPrompt was tested on gemma4:31b with Indonesian dishes (design doc, Appendix A).
 const photoPrompt = `You are the food recognition step of an Indonesian nutrition app.
 List every distinct food item visible in the photo (for example: nasi putih, ayam goreng, sambal, tumis kangkung, telur).
-Ignore the plate, cutlery, table and drinks unless they are food.
+Ignore the plate, cutlery and table. Include drinks.
 For each item give:
 - name_id: Indonesian name, name_en: English name
 - grams: estimated weight of the visible portion (a dinner plate is about 25 cm wide; a scoop of rice is about 100-150 g)
+- is_drink: true for drinks; then grams means millilitres
 - kcal, protein_g, carbs_g, fat_g, fiber_g for that weight
 - confidence: 0 to 1
 - box_2d: [y_min, x_min, y_max, x_max] as integers from 0 to 1000, relative to the image height and width
@@ -41,6 +42,9 @@ const (
 	maxPhotoGrams = 2000
 	maxPhotoBytes = 4 << 20 // decoded image
 	maxPhotoBody  = 6 << 20 // JSON body with the base64 image
+
+	// photoReadTimeout lets a ~400 KB photo upload on a slow (2G/EDGE) connection; the app waits 90 s too.
+	photoReadTimeout = 90 * time.Second
 )
 
 var (
@@ -63,6 +67,7 @@ type photoItem struct {
 	NameEn       string    `json:"name_en"`
 	NameID       string    `json:"-"` // the model's Indonesian name, kept for matching after Name is replaced
 	Grams        float64   `json:"grams"`
+	Unit         string    `json:"unit"` // g, or ml for drinks (1 ml is taken as 1 g)
 	CaloriesKcal float64   `json:"calories_kcal"`
 	ProteinG     float64   `json:"protein_g"`
 	CarbsG       float64   `json:"carbs_g"`
@@ -82,7 +87,13 @@ type photoResult struct {
 }
 
 // analyzeMealPhoto: POST /api/v1/me/meals/photo {"image": "<base64 JPEG or PNG>"}. Saves nothing.
-func (s *Server) analyzeMealPhoto(w http.ResponseWriter, r *http.Request, _ int64) {
+func (s *Server) analyzeMealPhoto(w http.ResponseWriter, r *http.Request, userID int64) {
+	// A photo can take longer to upload on a slow connection, and the model longer to answer, than the
+	// server's default timeouts allow.
+	rc := http.NewResponseController(w)
+	if err := rc.SetReadDeadline(time.Now().Add(photoReadTimeout)); err != nil {
+		log.Printf("photo meal: extend read deadline: %v", err)
+	}
 	var in struct {
 		Image string `json:"image"`
 	}
@@ -97,8 +108,14 @@ func (s *Server) analyzeMealPhoto(w http.ResponseWriter, r *http.Request, _ int6
 		writeError(w, http.StatusServiceUnavailable, "photo recognition is not configured")
 		return
 	}
-	// The model can take longer than the server's default write timeout.
-	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.cfg.OllamaVisionTimeout + 15*time.Second)); err != nil {
+	if ok, err := s.takePhotoQuota(r.Context(), userID); err != nil {
+		log.Printf("photo meal: daily limit not checked: %v", err) // a counter problem must not block the feature
+	} else if !ok {
+		writeError(w, http.StatusTooManyRequests, fmt.Sprintf(
+			"You've reached today's limit of %d photos. Add the food manually.", s.cfg.PhotoDailyLimit))
+		return
+	}
+	if err := rc.SetWriteDeadline(time.Now().Add(s.cfg.OllamaVisionTimeout + 15*time.Second)); err != nil {
 		log.Printf("photo meal: extend write deadline: %v", err)
 	}
 
@@ -116,43 +133,67 @@ func (s *Server) analyzeMealPhoto(w http.ResponseWriter, r *http.Request, _ int6
 		return
 	}
 	if len(res.Items) > 0 {
-		foods, err := s.foodCandidates(r.Context(), res.Items)
-		if err != nil {
-			serverError(w, err)
-			return
+		// Without the database the analysis is still useful: keep the model's estimates.
+		if foods, err := s.foodCandidates(r.Context(), res.Items); err != nil {
+			log.Printf("photo meal: food matching skipped: %v", err)
+		} else {
+			res.Items = pickMatches(res.Items, foods)
 		}
-		res.Items = pickMatches(res.Items, foods)
 	}
 	writeJSON(w, http.StatusOK, res)
 }
 
-// recognizeMeal asks the vision model about one photo. It is the single entry point for photo analysis,
-// so a per-user daily limit can be added here later.
+// recognizeMeal asks the vision model about one photo. When the answer is not readable JSON it asks once more
+// within the same time limit, since the model now and then answers in prose.
 func (s *Server) recognizeMeal(ctx context.Context, imageB64 string) (photoResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.cfg.OllamaVisionTimeout)
 	defer cancel()
-	answer, err := s.vision.ChatWith(ctx, ollama.Request{
+	req := ollama.Request{
 		Messages:    []ollama.Message{{Role: "user", Content: photoPrompt, Images: []string{imageB64}}},
 		Think:       false,
 		Temperature: 0.2,
 		NumPredict:  2048,
-	})
-	var se *ollama.StatusError
-	switch {
-	case errors.As(err, &se) && (se.StatusCode == http.StatusPaymentRequired ||
-		se.StatusCode == http.StatusTooManyRequests || se.StatusCode == http.StatusServiceUnavailable):
-		return photoResult{}, fmt.Errorf("%w: %v", errPhotoUnavailable, err)
-	case err != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded)):
-		return photoResult{}, fmt.Errorf("%w: %v", errPhotoTimeout, err)
-	case err != nil:
-		return photoResult{}, fmt.Errorf("%w: %v", errPhotoFailed, err)
 	}
 
-	items, unrecognized, err := parsePhotoAnswer(answer)
-	if err != nil {
-		return photoResult{}, fmt.Errorf("%w: %v (answer starts %q)", errPhotoFailed, err, truncateRunes(answer, 120))
+	var parseErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		answer, err := s.vision.ChatWith(ctx, req)
+		var se *ollama.StatusError
+		switch {
+		case errors.As(err, &se) && (se.StatusCode == http.StatusPaymentRequired ||
+			se.StatusCode == http.StatusTooManyRequests || se.StatusCode == http.StatusServiceUnavailable):
+			return photoResult{}, fmt.Errorf("%w: %v", errPhotoUnavailable, err)
+		case err != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded)):
+			return photoResult{}, fmt.Errorf("%w: %v", errPhotoTimeout, err)
+		case err != nil:
+			return photoResult{}, fmt.Errorf("%w: %v", errPhotoFailed, err)
+		}
+
+		items, unrecognized, err := parsePhotoAnswer(answer)
+		if err == nil {
+			return photoResult{Model: s.vision.Model, Items: items, Unrecognized: unrecognized}, nil
+		}
+		parseErr = fmt.Errorf("%v (answer starts %q)", err, truncateRunes(answer, 120))
 	}
-	return photoResult{Model: s.vision.Model, Items: items, Unrecognized: unrecognized}, nil
+	return photoResult{}, fmt.Errorf("%w: %v", errPhotoFailed, parseErr)
+}
+
+// takePhotoQuota counts one photo analysis for the user today (UTC) and reports whether it is within
+// PHOTO_DAILY_LIMIT. With no limit (0) it allows everything without touching the database.
+func (s *Server) takePhotoQuota(ctx context.Context, userID int64) (bool, error) {
+	limit := s.cfg.PhotoDailyLimit
+	if limit <= 0 {
+		return true, nil
+	}
+	var count int
+	err := s.db.QueryRow(ctx, `
+		INSERT INTO photo_usage (user_id, day, count) VALUES ($1, current_date, 1)
+		ON CONFLICT (user_id, day) DO UPDATE SET count = photo_usage.count + 1
+		RETURNING count`, userID).Scan(&count)
+	if err != nil {
+		return false, err
+	}
+	return count <= limit, nil
 }
 
 // checkPhotoImage accepts a base64 JPEG or PNG of at most 4 MB.
@@ -183,6 +224,7 @@ type rawPhotoItem struct {
 	FatG         float64         `json:"fat_g"`
 	FiberG       float64         `json:"fiber_g"`
 	Confidence   float64         `json:"confidence"`
+	IsDrink      bool            `json:"is_drink"`
 	Box2D        json.RawMessage `json:"box_2d"`
 	Box          json.RawMessage `json:"box"`
 }
@@ -240,8 +282,12 @@ func parsePhotoAnswer(content string) ([]photoItem, []string, error) {
 		if box == nil {
 			box = parseBox(r.Box)
 		}
+		unit := "g"
+		if r.IsDrink {
+			unit = "ml"
+		}
 		items = append(items, photoItem{
-			Name: name, NameID: name, NameEn: strings.TrimSpace(r.NameEn), Grams: round1(r.Grams),
+			Name: name, NameID: name, NameEn: strings.TrimSpace(r.NameEn), Grams: round1(r.Grams), Unit: unit,
 			CaloriesKcal: nonNeg(kcal), ProteinG: nonNeg(r.ProteinG), CarbsG: nonNeg(r.CarbsG), FatG: nonNeg(r.FatG),
 			FiberG: nonNeg(r.FiberG), Confidence: math.Min(math.Max(r.Confidence, 0), 1), Box: box, Source: "ai",
 		})
@@ -289,6 +335,9 @@ func normalizeFoodName(s string) string {
 
 // foodCandidates loads the foods whose name or English name could equal one of the model's names.
 func (s *Server) foodCandidates(ctx context.Context, items []photoItem) ([]Food, error) {
+	if s.db == nil {
+		return nil, errors.New("no database")
+	}
 	var names []string
 	for _, it := range items {
 		for _, n := range []string{it.NameID, it.NameEn} {
@@ -298,8 +347,8 @@ func (s *Server) foodCandidates(ctx context.Context, items []photoItem) ([]Food,
 		}
 	}
 	return queryAll[Food](ctx, s.db, `SELECT `+foodColumns+` FROM foods
-		WHERE lower(regexp_replace(trim(name), '\s+', ' ', 'g')) = ANY($1)
-		   OR lower(regexp_replace(trim(coalesce(name_en, '')), '\s+', ' ', 'g')) = ANY($1)`, names)
+		WHERE lower(regexp_replace(regexp_replace(trim(name), '\s+', ' ', 'g'), '^[[:punct:]]+|[[:punct:]]+$', '', 'g')) = ANY($1)
+		   OR lower(regexp_replace(regexp_replace(trim(coalesce(name_en, '')), '\s+', ' ', 'g'), '^[[:punct:]]+|[[:punct:]]+$', '', 'g')) = ANY($1)`, names)
 }
 
 // pickMatches swaps in database nutrients for items whose Indonesian name equals a food's name, or whose English
@@ -335,6 +384,10 @@ func pickMatches(items []photoItem, foods []Food) []photoItem {
 					per := it.Grams / f.ServingGrams
 					id, serving := f.ID, f.ServingGrams
 					it.Name, it.Source, it.FoodID, it.ServingGrams = f.Name, "database", &id, &serving
+					it.Unit = "g" // the database category decides, not the model
+					if f.Category == "drink" {
+						it.Unit = "ml"
+					}
 					it.CaloriesKcal, it.ProteinG = round1(f.CaloriesKcal*per), round1(f.ProteinG*per)
 					it.CarbsG, it.FatG, it.FiberG = round1(f.CarbsG*per), round1(f.FatG*per), round1(f.FiberG*per)
 				}

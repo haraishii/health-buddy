@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart' show TargetPlatform, compute, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:exif/exif.dart';
@@ -67,7 +67,7 @@ class _Item {
 }
 
 class ScanMealScreen extends StatefulWidget {
-  const ScanMealScreen({super.key, this.mealTime, this.pickImage, this.preparePhoto});
+  const ScanMealScreen({super.key, this.mealTime, this.pickImage, this.preparePhoto, this.recoverLostPhoto});
 
   /// breakfast, lunch, dinner or snack; preselected in the add sheet.
   final String? mealTime;
@@ -79,12 +79,16 @@ class ScanMealScreen extends StatefulWidget {
   /// Defaults to [preparePhotoForUpload] in a background isolate.
   final Future<Uint8List> Function(Uint8List photo)? preparePhoto;
 
+  /// A photo Android lost when it closed the app while the camera was open; tests replace it.
+  /// Defaults to [ImagePicker.retrieveLostData] on Android.
+  final Future<XFile?> Function()? recoverLostPhoto;
+
   @override
   State<ScanMealScreen> createState() => _ScanMealScreenState();
 }
 
 class _ScanMealScreenState extends State<ScanMealScreen> {
-  int _mode = 2; // 0 Photo, 1 Barcode, 2 Search
+  int _mode = 0; // 0 Photo, 1 Barcode, 2 Search
   final _search = TextEditingController();
   final _barcode = TextEditingController();
   Timer? _debounce;
@@ -98,6 +102,35 @@ class _ScanMealScreenState extends State<ScanMealScreen> {
   DateTime? _photoTakenAt;
   bool _analyzing = false;
   String? _photoError;
+
+  /// A result that finished while another tab was open; the Photo tab offers "View result".
+  PhotoAnalysis? _pendingAnalysis;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _recoverLostPhoto());
+  }
+
+  /// On low-memory Android phones the app can be closed while the camera is open; the photo comes back here.
+  Future<void> _recoverLostPhoto() async {
+    final recover = widget.recoverLostPhoto ?? _retrieveLostData;
+    XFile? file;
+    try {
+      file = await recover();
+    } catch (_) {
+      return;
+    }
+    if (file == null || !mounted) return;
+    setState(() => _mode = 0);
+    await _usePhoto(file, ImageSource.gallery);
+  }
+
+  static Future<XFile?> _retrieveLostData() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return null;
+    final lost = await ImagePicker().retrieveLostData();
+    return lost.isEmpty ? null : lost.file;
+  }
 
   @override
   void dispose() {
@@ -149,6 +182,18 @@ class _ScanMealScreenState extends State<ScanMealScreen> {
       return;
     }
     if (file == null || !mounted) return;
+    await _usePhoto(file, source);
+  }
+
+  /// Back to "Snap your plate", dropping the last photo, error and waiting result.
+  void _resetPhoto() => setState(() {
+    _photo = null;
+    _photoError = null;
+    _pendingAnalysis = null;
+  });
+
+  /// Reads, prepares and analyses a picked (or recovered) photo.
+  Future<void> _usePhoto(XFile file, ImageSource source) async {
     final Uint8List bytes;
     try {
       bytes = await file.readAsBytes();
@@ -162,6 +207,7 @@ class _ScanMealScreenState extends State<ScanMealScreen> {
     setState(() {
       _analyzing = true;
       _photoError = null;
+      _pendingAnalysis = null;
     });
     final prepare = widget.preparePhoto ?? (b) => compute(preparePhotoForUpload, b);
     Uint8List photo;
@@ -212,6 +258,16 @@ class _ScanMealScreenState extends State<ScanMealScreen> {
     }
     if (!mounted) return;
     setState(() => _analyzing = false);
+    if (_mode != 0) {
+      // The user moved to another tab; keep the result instead of opening it over that tab.
+      setState(() => _pendingAnalysis = analysis);
+      return;
+    }
+    await _showResult(photo, analysis);
+  }
+
+  Future<void> _showResult(Uint8List photo, PhotoAnalysis analysis) async {
+    setState(() => _pendingAnalysis = null);
     final result = await Navigator.of(context).push<Object?>(
       slideRoute(PhotoResultScreen(image: photo, analysis: analysis, takenAt: _photoTakenAt ?? DateTime.now())),
     );
@@ -236,7 +292,8 @@ class _ScanMealScreenState extends State<ScanMealScreen> {
     );
     if (added == null || !mounted) return;
     final messenger = ScaffoldMessenger.of(context);
-    Navigator.of(context).pop();
+    // A photo is still being analysed or waits behind "View result": stay, so that result is not lost.
+    if (!_analyzing && _pendingAnalysis == null) Navigator.of(context).pop();
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(toastBar(added));
   }
@@ -338,6 +395,13 @@ class _ScanMealScreenState extends State<ScanMealScreen> {
                           body: _photoError!,
                           background: _photo,
                         )
+                      : _pendingAnalysis != null
+                      ? _darkPanel(
+                          frameHeight: 210,
+                          title: 'Your photo is ready',
+                          body: 'Tap View result to check it and save it.',
+                          background: _photo,
+                        )
                       : _darkPanel(
                           frameHeight: 210,
                           title: 'Snap your plate',
@@ -360,10 +424,24 @@ class _ScanMealScreenState extends State<ScanMealScreen> {
                               child: OutlineChipButton(
                                 label: 'New photo',
                                 icon: Icons.add_a_photo_outlined,
-                                onTap: () => setState(() {
-                                  _photo = null;
-                                  _photoError = null;
-                                }),
+                                onTap: _resetPhoto,
+                              ),
+                            ),
+                          ]
+                        : _pendingAnalysis != null
+                        ? [
+                            Expanded(
+                              child: OutlineChipButton(
+                                label: 'View result',
+                                icon: Icons.checklist_rounded,
+                                onTap: () => _showResult(_photo!, _pendingAnalysis!),
+                              ),
+                            ),
+                            Expanded(
+                              child: OutlineChipButton(
+                                label: 'New photo',
+                                icon: Icons.add_a_photo_outlined,
+                                onTap: _resetPhoto,
                               ),
                             ),
                           ]

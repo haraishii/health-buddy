@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ type MealLog struct {
 	Category     string    `db:"category" json:"category"` // Package 1 category, "packaged" or "custom"
 	Servings     float64   `db:"servings" json:"servings"`
 	Grams        *float64  `db:"grams" json:"grams"` // set for Scan Meal photo items
+	Unit         string    `db:"unit" json:"unit"`   // g, or ml for drinks
 	CaloriesKcal float64   `db:"calories_kcal" json:"calories_kcal"`
 	ProteinG     float64   `db:"protein_g" json:"protein_g"`
 	CarbsG       float64   `db:"carbs_g" json:"carbs_g"`
@@ -56,7 +58,9 @@ const mealSelect = `
 	       COALESCE(f.category, CASE WHEN m.barcode IS NOT NULL THEN 'packaged' ELSE 'custom' END) AS category,
 	       m.servings, m.grams, m.calories_kcal, m.protein_g, m.carbs_g, m.fat_g, m.fiber_g, m.sugar_g, m.sodium_mg,
 	       m.created_at, COALESCE(f.serving_grams, p.serving_size, 0)::float8 AS serving_grams,
-	       COALESCE(f.category = 'drink', p.serving_unit = 'ml', false) AS is_drink
+	       COALESCE(f.category = 'drink', p.serving_unit = 'ml', false) AS is_drink,
+	       COALESCE(m.amount_unit,
+	                CASE WHEN COALESCE(f.category = 'drink', p.serving_unit = 'ml', false) THEN 'ml' ELSE 'g' END) AS unit
 	FROM m
 	LEFT JOIN foods f ON f.id = m.food_id
 	LEFT JOIN packaged_products p ON p.barcode = m.barcode`
@@ -184,13 +188,18 @@ type batchItem struct {
 	FoodID *string     `json:"food_id"`
 	Custom *customFood `json:"custom"` // nutrients for the whole weight, not per serving
 	Grams  float64     `json:"grams"`
+	Unit   string      `json:"unit"` // g (default) or ml; a food_id item takes its unit from the food
 }
 
 type batchInput struct {
 	Date     string      `json:"date"`
 	MealTime string      `json:"meal_time"`
 	Items    []batchItem `json:"items"`
+	// BatchID (a UUID made by the app per review screen) makes a retried save return the first save's rows.
+	BatchID string `json:"batch_id"`
 }
+
+var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // validateBatch checks a reviewed Scan Meal photo before anything is saved. The error text is the client message.
 func validateBatch(in batchInput) error {
@@ -202,7 +211,13 @@ func validateBatch(in batchInput) error {
 	if len(in.Items) == 0 || len(in.Items) > 30 {
 		return errors.New("items must have 1 to 30 entries")
 	}
+	if in.BatchID != "" && !uuidPattern.MatchString(in.BatchID) {
+		return errors.New("batch_id must be a UUID")
+	}
 	for _, it := range in.Items {
+		if it.Unit != "" && it.Unit != "g" && it.Unit != "ml" {
+			return errors.New("unit must be g or ml")
+		}
 		if (it.FoodID == nil) == (it.Custom == nil) {
 			return errors.New("each item needs exactly one of food_id or custom")
 		}
@@ -230,6 +245,7 @@ func validateBatch(in batchInput) error {
 
 // createMealsBatch: POST /api/v1/me/meals/batch saves a reviewed Scan Meal photo: all items or none.
 // A food_id item gets the database nutrients for its grams; a custom item keeps the given nutrients.
+// With a batch_id, saving the same batch again returns the rows of the first save (200) instead of adding more.
 func (s *Server) createMealsBatch(w http.ResponseWriter, r *http.Request, userID int64) {
 	var in batchInput
 	if !decode(w, r, &in) {
@@ -253,12 +269,33 @@ func (s *Server) createMealsBatch(w http.ResponseWriter, r *http.Request, userID
 	}
 	defer tx.Rollback(ctx) // no-op after Commit
 
+	var batchID *string
+	if in.BatchID != "" {
+		batchID = &in.BatchID
+		// Waits for a concurrent save of the same batch to finish, then sees its row.
+		tag, err := tx.Exec(ctx, `INSERT INTO meal_batches (user_id, batch_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+			userID, in.BatchID)
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		if tag.RowsAffected() == 0 {
+			tx.Rollback(ctx)
+			s.writeMealLogs(w, r, http.StatusOK,
+				`WITH m AS (SELECT * FROM meal_logs WHERE user_id = $1 AND batch_id = $2)`, ` ORDER BY m.id`,
+				userID, in.BatchID)
+			return
+		}
+	}
+
 	ids := make([]int64, 0, len(in.Items))
 	for _, it := range in.Items {
 		var id int64
 		if it.FoodID != nil {
 			var serving float64
-			err := tx.QueryRow(ctx, `SELECT serving_grams::float8 FROM foods WHERE id = $1`, *it.FoodID).Scan(&serving)
+			var name string
+			err := tx.QueryRow(ctx, `SELECT serving_grams::float8, name FROM foods WHERE id = $1`, *it.FoodID).
+				Scan(&serving, &name)
 			if isNoRows(err) {
 				writeError(w, http.StatusNotFound, "food not found")
 				return
@@ -268,27 +305,31 @@ func (s *Server) createMealsBatch(w http.ResponseWriter, r *http.Request, userID
 				return
 			}
 			if it.Grams/serving > 20 {
-				writeError(w, http.StatusBadRequest, "grams is too large for this food")
+				writeError(w, http.StatusBadRequest, "grams is too large for "+name)
 				return
 			}
 			err = tx.QueryRow(ctx, `
-				INSERT INTO meal_logs (user_id, logged_on, meal_time, food_id, servings, grams, calories_kcal, protein_g,
-				                       carbs_g, fat_g, fiber_g, sugar_g, sodium_mg)
+				INSERT INTO meal_logs (user_id, logged_on, meal_time, food_id, servings, grams, amount_unit, batch_id,
+				                       calories_kcal, protein_g, carbs_g, fat_g, fiber_g, sugar_g, sodium_mg)
 				SELECT $1, $2, $3, id, GREATEST(round($4::numeric / serving_grams, 2), 0.01), $4::numeric,
+				       CASE WHEN category = 'drink' THEN 'ml' ELSE 'g' END, $6::uuid,
 				       calories_kcal * $4::numeric / serving_grams, protein_g * $4::numeric / serving_grams,
 				       carbs_g * $4::numeric / serving_grams, fat_g * $4::numeric / serving_grams,
 				       fiber_g * $4::numeric / serving_grams, sugar_g * $4::numeric / serving_grams,
 				       sodium_mg * $4::numeric / serving_grams
 				FROM foods WHERE id = $5
-				RETURNING id`, userID, day, in.MealTime, it.Grams, *it.FoodID).Scan(&id)
+				RETURNING id`, userID, day, in.MealTime, it.Grams, *it.FoodID, batchID).Scan(&id)
 		} else {
-			c := it.Custom
+			c, unit := it.Custom, it.Unit
+			if unit == "" {
+				unit = "g"
+			}
 			err = tx.QueryRow(ctx, `
-				INSERT INTO meal_logs (user_id, logged_on, meal_time, custom_name, servings, grams, calories_kcal,
-				                       protein_g, carbs_g, fat_g, fiber_g, sugar_g, sodium_mg)
-				VALUES ($1, $2, $3, $4, 1, $5, $6, $7, $8, $9, $10, $11, $12)
-				RETURNING id`, userID, day, in.MealTime, strings.TrimSpace(c.Name), it.Grams, c.CaloriesKcal,
-				c.ProteinG, c.CarbsG, c.FatG, c.FiberG, c.SugarG, c.SodiumMg).Scan(&id)
+				INSERT INTO meal_logs (user_id, logged_on, meal_time, custom_name, servings, grams, amount_unit, batch_id,
+				                       calories_kcal, protein_g, carbs_g, fat_g, fiber_g, sugar_g, sodium_mg)
+				VALUES ($1, $2, $3, $4, 1, $5, $6, $7::uuid, $8, $9, $10, $11, $12, $13, $14)
+				RETURNING id`, userID, day, in.MealTime, strings.TrimSpace(c.Name), it.Grams, unit, batchID,
+				c.CaloriesKcal, c.ProteinG, c.CarbsG, c.FatG, c.FiberG, c.SugarG, c.SodiumMg).Scan(&id)
 		}
 		if err != nil {
 			serverError(w, err)
@@ -300,15 +341,19 @@ func (s *Server) createMealsBatch(w http.ResponseWriter, r *http.Request, userID
 		serverError(w, err)
 		return
 	}
+	s.writeMealLogs(w, r, http.StatusCreated, `WITH m AS (SELECT * FROM meal_logs WHERE id = ANY($1))`,
+		` ORDER BY array_position($1, m.id)`, ids)
+}
 
-	items, err := queryAll[MealLog](ctx, s.db, `WITH m AS (SELECT * FROM meal_logs WHERE id = ANY($1))`+mealSelect+`
-		ORDER BY array_position($1, m.id)`, ids)
+// writeMealLogs answers with the meal logs that cte (a CTE named m) selects, with their labels.
+func (s *Server) writeMealLogs(w http.ResponseWriter, r *http.Request, status int, cte, order string, args ...any) {
+	items, err := queryAll[MealLog](r.Context(), s.db, cte+mealSelect+order, args...)
 	if err != nil {
 		serverError(w, err)
 		return
 	}
 	if s.addMealLabels(w, r, items) {
-		writeJSON(w, http.StatusCreated, map[string]any{"items": items})
+		writeJSON(w, status, map[string]any{"items": items})
 	}
 }
 
