@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -40,6 +41,11 @@ func TestValidateBatch(t *testing.T) {
 		{"custom without name", batchInput{MealTime: "snack", Items: []batchItem{custom("  ", 10)}}, badCustom},
 		{"custom negative kcal", batchInput{MealTime: "snack", Items: []batchItem{custom("tahu", -1)}}, badCustom},
 		{"custom absurd kcal", batchInput{MealTime: "snack", Items: []batchItem{custom("tahu", 200000)}}, tooLarge},
+		{"ok with batch id and ml", batchInput{MealTime: "lunch", BatchID: "6f1c2a7e-8b4d-4c3e-9a1f-2b3c4d5e6f70",
+			Items: []batchItem{{Custom: &customFood{Name: "es teh", CaloriesKcal: 90}, Grams: 250, Unit: "ml"}}}, ""},
+		{"bad unit", batchInput{MealTime: "lunch", Items: []batchItem{{FoodID: id("MK011"), Grams: 10, Unit: "cup"}}},
+			"unit must be g or ml"},
+		{"bad batch id", batchInput{MealTime: "lunch", BatchID: "abc", Items: []batchItem{rice}}, "batch_id must be a UUID"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			err := validateBatch(c.in)
@@ -50,6 +56,21 @@ func TestValidateBatch(t *testing.T) {
 				t.Fatalf("err = %v, want %q", err, c.want)
 			}
 		})
+	}
+}
+
+// Drinks show ml in the app, so every meal log carries its unit.
+func TestMealSelectHasUnit(t *testing.T) {
+	if !strings.Contains(mealSelect, "AS unit") {
+		t.Fatal("mealSelect does not return a unit column")
+	}
+}
+
+// With no daily limit the quota check must not need the database.
+func TestTakePhotoQuotaOff(t *testing.T) {
+	ok, err := (&Server{}).takePhotoQuota(context.Background(), 1)
+	if !ok || err != nil {
+		t.Fatalf("ok = %v, err = %v; want allowed without a database", ok, err)
 	}
 }
 

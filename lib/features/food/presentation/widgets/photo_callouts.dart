@@ -137,7 +137,7 @@ class _Pill extends StatelessWidget {
           PhotoNumberDot(number),
           Flexible(
             child: Text(
-              '${item.name} · ${fmtNum(item.grams)} g',
+              '${item.name} · ${fmtNum(item.grams)} ${item.unit}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: ts(11, FontWeight.w700),

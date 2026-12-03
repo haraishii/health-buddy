@@ -78,6 +78,9 @@ Yang sudah diatur otomatis oleh `render.yaml`:
 | `ALLOW_DRAFT_LABEL_RULES` | `true` | Label Healthy/High fat memakai aturan draf yang belum disetujui ahli gizi. |
 | `OLLAMA_API_KEY` | diisi sendiri (lihat "Mengaktifkan AI Coach") | Kunci Ollama Cloud. Kosong = AI Coach memakai jawaban berbasis aturan. |
 | `OLLAMA_MODEL` | `gpt-oss:120b` | Model AI untuk AI Coach. |
+| `OLLAMA_VISION_MODEL` | `gemma4:31b` | Model untuk foto makanan (Scan Meal → Photo). Satu-satunya model vision di free plan Ollama. |
+| `OLLAMA_VISION_TIMEOUT` | `30s` (default) | Batas waktu analisis satu foto. |
+| `PHOTO_DAILY_LIMIT` | `0` | Batas foto per pengguna per hari; `0` = tanpa batas. |
 
 Kalau ingin membuat service tanpa Blueprint: **New → Web Service** → pilih repo → **Language: Docker**,
 **Root Directory: `backend`**, **Health Check Path: `/healthz`**, lalu isi environment variables seperti tabel
@@ -160,6 +163,9 @@ tombol cepat untuk mengisi akun uji.
   `0005_....sql`). Saat deploy, backend menjalankan file yang belum pernah dijalankan saja.
 - **Jangan mengubah file migrasi yang sudah pernah dijalankan.** Buat file baru untuk setiap perubahan.
 - Setiap tabel baru harus diberi `ALTER TABLE nama_tabel ENABLE ROW LEVEL SECURITY;` di migrasinya.
+- **Kalau backend dan aplikasi sama-sama berubah** (misalnya fitur foto makanan), deploy backend dulu dan
+  tunggu log Render memuat `applied 00xx_....sql`, baru pasang atau bagikan APK baru. APK baru bisa mengirim
+  field baru (misalnya `batch_id`) yang ditolak backend lama dengan pesan `unknown field`.
 
 ## Mengaktifkan AI Coach (Ollama Cloud)
 
@@ -193,7 +199,8 @@ Catatan:
    (atau hapus).
 3. Hapus 3 akun uji dari tabel `users` di Supabase. Log mereka ikut terhapus otomatis.
 4. Ubah `CORS_ORIGIN` dari `*` ke domain web aplikasi bila nanti ada versi web.
-5. Pertimbangkan paket Render berbayar agar server tidak tertidur.
+5. Isi `PHOTO_DAILY_LIMIT` (misalnya `20`) supaya jatah AI gratis tidak habis oleh satu pengguna.
+6. Pertimbangkan paket Render berbayar agar server tidak tertidur.
 
 ## Masalah umum
 

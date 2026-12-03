@@ -29,6 +29,9 @@ type Config struct {
 	// Scan Meal photos: a vision model on the same Ollama account. gemma4:31b is the one in the free plan.
 	OllamaVisionModel   string
 	OllamaVisionTimeout time.Duration
+
+	// PhotoDailyLimit caps Scan Meal photo analyses per user per day; 0 means no limit.
+	PhotoDailyLimit int
 }
 
 func Load() (Config, error) {
@@ -65,6 +68,11 @@ func Load() (Config, error) {
 	if c.OllamaVisionTimeout, err = time.ParseDuration(getenv("OLLAMA_VISION_TIMEOUT", "30s")); err != nil ||
 		c.OllamaVisionTimeout <= 0 {
 		return c, errors.New("OLLAMA_VISION_TIMEOUT must be a duration such as 30s")
+	}
+	if v := os.Getenv("PHOTO_DAILY_LIMIT"); v != "" {
+		if c.PhotoDailyLimit, err = strconv.Atoi(v); err != nil || c.PhotoDailyLimit < 0 {
+			return c, errors.New("PHOTO_DAILY_LIMIT must be a whole number, 0 for no limit")
+		}
 	}
 	return c, nil
 }

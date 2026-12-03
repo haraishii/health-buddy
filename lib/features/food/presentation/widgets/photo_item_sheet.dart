@@ -74,7 +74,7 @@ class _PhotoItemSheetState extends State<_PhotoItemSheet> {
     setState(() => _item = PhotoItem.fromFood(food, grams: _item.grams, box: _item.box));
   }
 
-  Widget _round(IconData icon, String label, VoidCallback onTap) => PressScale(
+  Widget _round(IconData icon, String label, VoidCallback? onTap) => PressScale(
     label: label,
     scale: 0.92,
     onTap: onTap,
@@ -85,7 +85,7 @@ class _PhotoItemSheetState extends State<_PhotoItemSheet> {
         shape: BoxShape.circle,
         border: Border.all(color: AppColors.borderStrong),
       ),
-      child: Icon(icon, color: AppColors.text),
+      child: Icon(icon, color: onTap == null ? AppColors.borderStrong : AppColors.text),
     ),
   );
 
@@ -105,7 +105,9 @@ class _PhotoItemSheetState extends State<_PhotoItemSheet> {
   @override
   Widget build(BuildContext context) {
     final it = _item;
-    final sliderMax = math.max(1000.0, it.grams);
+    // A fixed range, so the slider does not jump; it starts lower only for an item the AI put under 5 g.
+    final sliderMin = math.min(PhotoItem.minGrams, it.grams);
+    final sliderMax = it.maxGrams;
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
@@ -148,19 +150,27 @@ class _PhotoItemSheetState extends State<_PhotoItemSheet> {
             ),
             Row(
               children: [
-                _round(Icons.remove_rounded, 'Less', () => setState(() => _item = it.withGrams(it.grams - 10))),
+                _round(
+                  Icons.remove_rounded,
+                  'Less',
+                  it.grams > PhotoItem.minGrams ? () => setState(() => _item = it.withGrams(it.grams - 10)) : null,
+                ),
                 Expanded(
-                  child: Text('${fmtNum(it.grams)} g', textAlign: TextAlign.center, style: ts(24, FontWeight.w800)),
+                  child: Text(
+                    '${fmtNum(it.grams)} ${it.unit}',
+                    textAlign: TextAlign.center,
+                    style: ts(24, FontWeight.w800),
+                  ),
                 ),
                 _round(Icons.add_rounded, 'More', () => setState(() => _item = it.withGrams(it.grams + 10))),
               ],
             ),
             Slider(
-              value: it.grams.clamp(PhotoItem.minGrams, sliderMax).toDouble(),
-              min: PhotoItem.minGrams,
+              value: it.grams.clamp(sliderMin, sliderMax).toDouble(),
+              min: sliderMin,
               max: sliderMax,
               activeColor: AppColors.green,
-              label: '${fmtNum(it.grams)} g',
+              label: '${fmtNum(it.grams)} ${it.unit}',
               onChanged: (v) => setState(() => _item = it.withGrams(v.roundToDouble())),
             ),
             Row(
