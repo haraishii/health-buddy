@@ -2,7 +2,9 @@ package api
 
 import (
 	"bytes"
+	"fmt"
 	"log"
+	"math"
 	"os"
 	"strings"
 	"sync"
@@ -310,6 +312,32 @@ func TestSampleScore(t *testing.T) {
 		}
 		if len(seen) < 6 {
 			t.Errorf("day factors repeat: %v", seen)
+		}
+	})
+
+	// Sequential ids (SP01, SP02, ...) and consecutive dates must not give nearly the same factor,
+	// otherwise the sample board is only the skill order every day.
+	t.Run("day factors are spread out", func(t *testing.T) {
+		spread := func(values []float64) float64 {
+			lo, hi := values[0], values[0]
+			for _, v := range values {
+				lo, hi = math.Min(lo, v), math.Max(hi, v)
+			}
+			return hi - lo
+		}
+		var players, days []float64
+		for i := 1; i <= 19; i++ {
+			players = append(players, sampleDayFactor(date, fmt.Sprintf("SP%02d", i)))
+		}
+		start, _ := time.Parse(dateLayout, date)
+		for i := 0; i < 14; i++ {
+			days = append(days, sampleDayFactor(start.AddDate(0, 0, i).Format(dateLayout), "SP01"))
+		}
+		if s := spread(players); s < 0.2 {
+			t.Errorf("19 players on one day span only %.3f of the 0.4 range", s)
+		}
+		if s := spread(days); s < 0.2 {
+			t.Errorf("one player over 14 days spans only %.3f of the 0.4 range", s)
 		}
 	})
 }

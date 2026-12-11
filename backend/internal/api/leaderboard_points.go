@@ -215,9 +215,17 @@ func sampleScore(skill float64, playerID, date string, now time.Time) int {
 
 // sampleDayFactor varies a sample player's form from day to day: 0.6-1.0 from a hash of (date, player id).
 func sampleDayFactor(date, playerID string) float64 {
-	h := fnv.New32a()
+	h := fnv.New64a()
 	h.Write([]byte(date + "|" + playerID))
-	return 0.6 + 0.4*float64(h.Sum32())/math.MaxUint32
+	// FNV alone barely changes when only the last character differs (SP01, SP02, ...), which would give every
+	// player almost the same factor; the splitmix64 finalizer spreads the bits before scaling to 0-1.
+	x := h.Sum64()
+	x ^= x >> 30
+	x *= 0xbf58476d1ce4e5b9
+	x ^= x >> 27
+	x *= 0x94d049bb133111eb
+	x ^= x >> 31
+	return 0.6 + 0.4*float64(x>>11)/(1<<53)
 }
 
 // timeOfDayFactor rises from 0.05 at 06:00 to 1 at 21:00 in the league time zone, by whole hours.
