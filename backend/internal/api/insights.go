@@ -54,20 +54,7 @@ func (s *Server) loadPeriod(ctx context.Context, userID int64, from, to time.Tim
 	}
 	p.now, p.prev = averages(untilToday(p.days)), averages(untilToday(p.prevDays))
 
-	rows, err := s.db.Query(ctx, `SELECT key, value::float8 FROM app_defaults`)
-	if err != nil {
-		return nil, err
-	}
-	p.settings = map[string]float64{}
-	for rows.Next() {
-		var k string
-		var v float64
-		if err := rows.Scan(&k, &v); err != nil {
-			return nil, err
-		}
-		p.settings[k] = v
-	}
-	if err := rows.Err(); err != nil {
+	if p.settings, err = s.appDefaults(ctx); err != nil {
 		return nil, err
 	}
 

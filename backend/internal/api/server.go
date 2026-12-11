@@ -57,6 +57,7 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("GET /api/v1/me/targets", user(s.getTargets))
 	mux.Handle("GET /api/v1/me/summary", user(s.getSummary))
 	mux.Handle("GET /api/v1/me/analytics", user(s.getAnalytics))
+	mux.Handle("GET /api/v1/me/leaderboard", user(s.getLeaderboard))
 
 	mux.Handle("GET /api/v1/me/meals", user(s.listMeals))
 	mux.Handle("POST /api/v1/me/meals", user(s.createMeal))
