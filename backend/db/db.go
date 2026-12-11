@@ -39,7 +39,7 @@ var appTables = []string{
 	"foods", "packaged_products", "activities", "stress_questions", "stress_score_bands", "stress_factors",
 	"nutrition_targets", "sleep_recommendations", "daily_intake_limits", "activity_recommendations",
 	"app_defaults", "food_label_rules", "coach_tips", "coach_quick_questions", "coach_restricted_topics",
-	"reminder_texts", "insight_templates", "schema_migrations", "seed_runs",
+	"reminder_texts", "insight_templates", "leaderboard_sample_players", "schema_migrations", "seed_runs",
 }
 
 // Reset drops the app's tables and all their data. Development only.
