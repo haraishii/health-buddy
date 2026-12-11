@@ -61,6 +61,21 @@ func TestDailyPoints(t *testing.T) {
 	}
 }
 
+func TestDailyPointsTotalCappedAt100(t *testing.T) {
+	w := pointsWeights{Exercise: 40, Protein: 30, Steps: 20, Water: 20, Sleep: 20, Stress: 20} // sums to 150
+	in := pointsInput{
+		ExerciseMinutes: 30, ExerciseTarget: 30, ProteinG: 60, ProteinTarget: 60, Steps: 8000, StepsTarget: 8000,
+		WaterMl: 2000, WaterTarget: 2000, SleepScore: f64(100), StressLogged: true,
+	}
+	got := dailyPoints(in, w)
+	if got.Total != 100 {
+		t.Errorf("total = %d, want 100 when weights sum to 150", got.Total)
+	}
+	if e := earned(got); e["exercise"] != 40 || e["stress"] != 20 {
+		t.Errorf("breakdown must keep the per-goal points, got %v", e)
+	}
+}
+
 func TestDailyPointsMaxPerGoal(t *testing.T) {
 	got := dailyPoints(pointsInput{}, defaultPointsWeights)
 	want := map[string]int{"exercise": 25, "protein": 20, "steps": 15, "water": 15, "sleep": 15, "stress": 10}

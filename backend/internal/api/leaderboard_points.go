@@ -75,6 +75,8 @@ func dailyPoints(in pointsInput, w pointsWeights) DailyPoints {
 	for _, g := range goals {
 		out.Total += g.Earned
 	}
+	// The board is 0-100 even when app_defaults weights add up to more; the breakdown keeps the real values.
+	out.Total = max(0, min(out.Total, 100))
 	return out
 }
 
