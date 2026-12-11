@@ -1,6 +1,8 @@
 // JSON models for the Go backend (backend/README.md lists every endpoint).
 // Field names mirror the API; dates stay as 'YYYY-MM-DD' strings like the API sends them.
 
+import 'dart:math' as math;
+
 double _d(Object? v) => (v as num?)?.toDouble() ?? 0;
 double? _dn(Object? v) => (v as num?)?.toDouble();
 List<String> _strings(Object? v) => [for (final s in (v as List? ?? const [])) s as String];
@@ -555,6 +557,7 @@ class MealLog {
     this.foodId,
     this.barcode,
     this.grams,
+    this.unit = 'g',
   });
 
   factory MealLog.fromJson(Map<String, dynamic> j) => MealLog(
@@ -567,6 +570,7 @@ class MealLog {
     category: j['category'] as String,
     servings: _d(j['servings']),
     grams: _dn(j['grams']),
+    unit: j['unit'] as String? ?? 'g',
     caloriesKcal: _d(j['calories_kcal']),
     proteinG: _d(j['protein_g']),
     carbsG: _d(j['carbs_g']),
@@ -589,6 +593,9 @@ class MealLog {
 
   /// Weight in grams; set for items logged from a Scan Meal photo.
   final double? grams;
+
+  /// g, or ml for drinks (the amount is in [grams], taking 1 ml as 1 g).
+  final String unit;
   final double caloriesKcal;
   final double proteinG;
   final double carbsG;
@@ -622,6 +629,7 @@ class PhotoItem {
     required this.fatG,
     required this.fiberG,
     required this.source,
+    this.unit = 'g',
     this.nameEn,
     this.confidence = 1,
     this.box,
@@ -633,6 +641,7 @@ class PhotoItem {
     name: j['name'] as String,
     nameEn: j['name_en'] as String?,
     grams: _d(j['grams']),
+    unit: j['unit'] as String? ?? 'g',
     caloriesKcal: _d(j['calories_kcal']),
     proteinG: _d(j['protein_g']),
     carbsG: _d(j['carbs_g']),
@@ -652,6 +661,7 @@ class PhotoItem {
       name: f.name,
       nameEn: f.nameEn,
       grams: grams,
+      unit: f.category == 'drink' ? 'ml' : 'g',
       caloriesKcal: f.caloriesKcal * per,
       proteinG: f.proteinG * per,
       carbsG: f.carbsG * per,
@@ -665,11 +675,16 @@ class PhotoItem {
   }
 
   static const minGrams = 5.0;
-  static const maxGrams = 2000.0;
+  static const _maxGrams = 2000.0;
 
   final String name;
   final String? nameEn;
+
+  /// The amount: grams, or millilitres for drinks (see [unit]).
   final double grams;
+
+  /// g, or ml for drinks.
+  final String unit;
   final double caloriesKcal;
   final double proteinG;
   final double carbsG;
@@ -687,7 +702,15 @@ class PhotoItem {
 
   bool get fromDatabase => source == 'database';
 
-  /// The same food at another weight (5 to 2000 g); nutrients scale with it.
+  bool get isDrink => unit == 'ml';
+
+  /// The most this item may weigh: 2000 g, and at most 20 servings for a database food (the server's limit).
+  double get maxGrams {
+    final serving = servingGrams;
+    return fromDatabase && serving != null && serving > 0 ? math.min(_maxGrams, 20 * serving) : _maxGrams;
+  }
+
+  /// The same food at another weight (5 g to [maxGrams]); nutrients scale with it.
   PhotoItem withGrams(double g) {
     final next = g.clamp(minGrams, maxGrams).toDouble();
     final f = grams > 0 ? next / grams : 0.0;
@@ -695,6 +718,7 @@ class PhotoItem {
       name: name,
       nameEn: nameEn,
       grams: next,
+      unit: unit,
       caloriesKcal: caloriesKcal * f,
       proteinG: proteinG * f,
       carbsG: carbsG * f,
@@ -721,7 +745,18 @@ class PhotoItem {
             'fiber_g': fiberG,
           },
           'grams': grams,
+          'unit': unit,
         };
+}
+
+/// A random version 4 UUID for one Scan Meal save, so saving it again after a timeout does not log it twice.
+String newBatchId() {
+  final r = math.Random.secure();
+  final b = [for (var i = 0; i < 16; i++) r.nextInt(256)];
+  b[6] = (b[6] & 0x0f) | 0x40; // version 4
+  b[8] = (b[8] & 0x3f) | 0x80; // RFC 4122 variant
+  final h = [for (final x in b) x.toRadixString(16).padLeft(2, '0')].join();
+  return '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20)}';
 }
 
 /// POST /me/meals/photo: what the AI found in a photo. Nothing is saved yet.

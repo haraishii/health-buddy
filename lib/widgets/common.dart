@@ -120,14 +120,17 @@ class _PressScaleState extends State<PressScale> {
 
   @override
   Widget build(BuildContext context) {
+    // Without onTap it is disabled: no press animation, and screen readers hear "disabled".
+    final enabled = widget.onTap != null;
     return Semantics(
       button: true,
+      enabled: enabled,
       label: widget.label,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTapDown: (_) => _set(true),
-        onTapUp: (_) => _set(false),
-        onTapCancel: () => _set(false),
+        onTapDown: enabled ? (_) => _set(true) : null,
+        onTapUp: enabled ? (_) => _set(false) : null,
+        onTapCancel: enabled ? () => _set(false) : null,
         onTap: widget.onTap,
         child: AnimatedScale(
           scale: _down ? widget.scale : 1,

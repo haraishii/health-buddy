@@ -133,6 +133,103 @@ void main() {
     expect(MealLog.fromJson(log()).grams, isNull);
   });
 
+  test('fromJson reads unit', () {
+    final drink = PhotoItem.fromJson({
+      'name': 'Es teh manis',
+      'grams': 250,
+      'unit': 'ml',
+      'calories_kcal': 90,
+      'protein_g': 0,
+      'carbs_g': 22,
+      'fat_g': 0,
+      'fiber_g': 0,
+      'confidence': 1,
+      'box': null,
+      'source': 'ai',
+    });
+    expect(drink.unit, 'ml');
+    expect(drink.isDrink, isTrue);
+    expect(_aiItem.unit, 'g');
+  });
+
+  test('fromFood gives ml for drinks', () {
+    const tea = Food(
+      id: 'MK004',
+      name: 'Es teh manis',
+      category: 'drink',
+      serving: '1 gelas (250 ml)',
+      servingGrams: 250,
+      caloriesKcal: 90,
+      proteinG: 0,
+      carbsG: 22,
+      fatG: 0,
+      fiberG: 0,
+      labels: [],
+    );
+    expect(PhotoItem.fromFood(tea, grams: 250).unit, 'ml');
+    expect(PhotoItem.fromFood(_rice, grams: 100).unit, 'g');
+  });
+
+  test('withGrams caps database items at 20 servings', () {
+    const tempe = Food(
+      id: 'MK021',
+      name: 'Tempe goreng',
+      category: 'plant-based side dish',
+      serving: '1 potong (50 g)',
+      servingGrams: 50,
+      caloriesKcal: 118,
+      proteinG: 9,
+      carbsG: 4,
+      fatG: 8,
+      fiberG: 1,
+      labels: [],
+    );
+    final item = PhotoItem.fromFood(tempe, grams: 50);
+    expect(item.maxGrams, 1000);
+    expect(item.withGrams(5000).grams, 1000);
+    expect(_aiItem.maxGrams, 2000);
+  });
+
+  test('toBatchJson sends unit for custom', () {
+    const drink = PhotoItem(
+      name: 'jus jeruk',
+      grams: 200,
+      unit: 'ml',
+      caloriesKcal: 90,
+      proteinG: 1,
+      carbsG: 20,
+      fatG: 0,
+      fiberG: 0,
+      source: 'ai',
+    );
+    expect(drink.toBatchJson()['unit'], 'ml');
+  });
+
+  test('MealLog.fromJson reads unit', () {
+    Map<String, dynamic> log([String? unit]) => {
+      'id': 1,
+      'logged_on': '2026-11-06',
+      'meal_time': 'lunch',
+      'name': 'Es teh manis',
+      'category': 'drink',
+      'servings': 1,
+      'calories_kcal': 90,
+      'protein_g': 0,
+      'carbs_g': 22,
+      'fat_g': 0,
+      'labels': <String>[],
+      'unit': ?unit,
+    };
+    expect(MealLog.fromJson(log('ml')).unit, 'ml');
+    expect(MealLog.fromJson(log()).unit, 'g');
+  });
+
+  test('newBatchId is a v4 UUID and unique', () {
+    final a = newBatchId();
+    expect(a, matches(RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')));
+    expect(newBatchId(), isNot(a));
+  });
+
   test('analyzeMealPhoto posts the photo as base64 and addMealsBatch posts the items', () async {
     final sent = <String, Map<String, dynamic>>{};
     final api = HealthBuddyApi(
@@ -154,8 +251,9 @@ void main() {
       'image': base64Encode([0xFF, 0xD8, 0xFF]),
     });
 
-    await api.addMealsBatch(mealTime: 'dinner', items: [_aiItem], date: DateTime(2026, 11, 5));
+    await api.addMealsBatch(mealTime: 'dinner', items: [_aiItem], date: DateTime(2026, 11, 5), batchId: 'b-1');
     final batch = sent['/api/v1/me/meals/batch']!;
+    expect(batch['batch_id'], 'b-1');
     expect(batch['date'], '2026-11-05');
     expect(batch['meal_time'], 'dinner');
     expect((batch['items'] as List).single, _aiItem.toBatchJson());

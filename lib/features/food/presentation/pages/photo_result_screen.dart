@@ -36,6 +36,12 @@ class _PhotoResultScreenState extends State<PhotoResultScreen> {
   late int _meal = mealTimes.indexWhere((t) => t.$1 == mealTimeAt(widget.takenAt));
   bool _saving = false;
 
+  /// Sent with every save attempt, so a save retried after a timeout is logged only once.
+  final String _batchId = newBatchId();
+
+  /// The AI found nothing and nothing has been added by hand: there is nothing to save.
+  bool get _nothingFound => widget.analysis.items.isEmpty && _items.isEmpty;
+
   double _sum(double Function(PhotoItem) f) => _items.fold(0, (s, i) => s + f(i));
 
   void _step(int i, double delta) => setState(() => _items[i] = _items[i].withGrams(_items[i].grams + delta));
@@ -72,16 +78,23 @@ class _PhotoResultScreenState extends State<PhotoResultScreen> {
   }
 
   Future<void> _save() async {
+    if (_saving) return; // a second tap before the spinner shows
     setState(() => _saving = true);
     final meal = mealTimes[_meal];
     final kcal = _sum((i) => i.caloriesKcal);
+    final toast = 'Added to ${meal.$2} · ${fmtNum(kcal)} kcal';
+    final messenger = ScaffoldMessenger.of(context);
     final ok = await saveWithFeedback(
       context,
-      (api) => api.addMealsBatch(mealTime: meal.$1, items: List.of(_items), date: _date),
+      (api) => api.addMealsBatch(mealTime: meal.$1, items: List.of(_items), date: _date, batchId: _batchId),
     );
-    if (!mounted) return;
+    if (!mounted) {
+      // The user went back while saving: still tell them it worked.
+      if (ok) messenger.showSnackBar(toastBar(toast));
+      return;
+    }
     if (ok) {
-      Navigator.of(context).pop('Added to ${meal.$2} · ${fmtNum(kcal)} kcal');
+      Navigator.of(context).pop(toast);
     } else {
       setState(() => _saving = false);
     }
@@ -91,7 +104,7 @@ class _PhotoResultScreenState extends State<PhotoResultScreen> {
     final today = DateUtils.dateOnly(DateTime.now());
     if (_date == today) return 'Today';
     if (_date == today.subtract(const Duration(days: 1))) return 'Yesterday';
-    return fmtShortDate(_date);
+    return _date.year == today.year ? fmtShortDate(_date) : '${fmtShortDate(_date)} ${_date.year}';
   }
 
   @override
@@ -142,14 +155,15 @@ class _PhotoResultScreenState extends State<PhotoResultScreen> {
                                 item: _items[i],
                                 last: i == _items.length - 1,
                                 onEdit: () => _edit(i),
-                                onLess: () => _step(i, -10),
+                                onLess: _items[i].grams > PhotoItem.minGrams ? () => _step(i, -10) : null,
                                 onMore: () => _step(i, 10),
                               ),
                           ],
                         ),
                       ),
                       _Totals(
-                        grams: _sum((i) => i.grams),
+                        grams: _sum((i) => i.isDrink ? 0 : i.grams),
+                        ml: _sum((i) => i.isDrink ? i.grams : 0),
                         kcal: _sum((i) => i.caloriesKcal),
                         protein: _sum((i) => i.proteinG),
                         carbs: _sum((i) => i.carbsG),
@@ -166,7 +180,21 @@ class _PhotoResultScreenState extends State<PhotoResultScreen> {
                       child: Row(
                         children: [
                           Expanded(
-                            child: Text('Something missing?', style: ts(13, FontWeight.w600, AppColors.orangeText)),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              spacing: 2,
+                              children: [
+                                Text(
+                                  _nothingFound ? 'Add the food yourself' : 'Something missing?',
+                                  style: ts(13, FontWeight.w600, AppColors.orangeText),
+                                ),
+                                if (widget.analysis.unrecognized.isNotEmpty)
+                                  Text(
+                                    'AI also saw: ${widget.analysis.unrecognized.take(3).join(', ')}',
+                                    style: ts(11, FontWeight.w400, AppColors.orangeText),
+                                  ),
+                              ],
+                            ),
                           ),
                           OutlineChipButton(label: 'Add manually', icon: Icons.add_rounded, onTap: _addManually),
                         ],
@@ -222,23 +250,24 @@ class _PhotoResultScreenState extends State<PhotoResultScreen> {
                       ),
                     ),
                   ),
-                  Expanded(
-                    child: _saving
-                        ? Container(
-                            height: 54,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: AppColors.greenDark,
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                            child: const SizedBox(
-                              width: 22,
-                              height: 22,
-                              child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
-                            ),
-                          )
-                        : PrimaryButton(label: 'Save to log', onTap: _items.isEmpty ? null : _save),
-                  ),
+                  if (!_nothingFound)
+                    Expanded(
+                      child: _saving
+                          ? Container(
+                              height: 54,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: AppColors.greenDark,
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              child: const SizedBox(
+                                width: 22,
+                                height: 22,
+                                child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
+                              ),
+                            )
+                          : PrimaryButton(label: 'Save to log', onTap: _items.isEmpty ? null : _save),
+                    ),
                 ],
               ),
             ),
@@ -263,10 +292,12 @@ class _ItemRow extends StatelessWidget {
   final PhotoItem item;
   final bool last;
   final VoidCallback onEdit;
-  final VoidCallback onLess;
+
+  /// Null at the lowest weight.
+  final VoidCallback? onLess;
   final VoidCallback onMore;
 
-  Widget _round(Key key, IconData icon, String label, VoidCallback onTap, {Color? bg, Color? fg}) => PressScale(
+  Widget _round(Key key, IconData icon, String label, VoidCallback? onTap, {Color? bg, Color? fg}) => PressScale(
     key: key,
     label: label,
     scale: 0.9,
@@ -279,7 +310,7 @@ class _ItemRow extends StatelessWidget {
         shape: BoxShape.circle,
         border: bg == null ? Border.all(color: AppColors.borderStrong) : null,
       ),
-      child: Icon(icon, size: 16, color: fg ?? AppColors.text),
+      child: Icon(icon, size: 16, color: onTap == null ? AppColors.borderStrong : (fg ?? AppColors.text)),
     ),
   );
 
@@ -326,7 +357,11 @@ class _ItemRow extends StatelessWidget {
             _round(ValueKey('photo-item-minus-$index'), Icons.remove_rounded, 'Less ${item.name}', onLess),
             SizedBox(
               width: 46,
-              child: Text('${fmtNum(item.grams)} g', textAlign: TextAlign.center, style: ts(12, FontWeight.w700)),
+              child: Text(
+                '${fmtNum(item.grams)} ${item.unit}',
+                textAlign: TextAlign.center,
+                style: ts(12, FontWeight.w700),
+              ),
             ),
             _round(ValueKey('photo-item-plus-$index'), Icons.add_rounded, 'More ${item.name}', onMore),
             _round(
@@ -347,6 +382,7 @@ class _ItemRow extends StatelessWidget {
 class _Totals extends StatelessWidget {
   const _Totals({
     required this.grams,
+    required this.ml,
     required this.kcal,
     required this.protein,
     required this.carbs,
@@ -354,6 +390,9 @@ class _Totals extends StatelessWidget {
   });
 
   final double grams;
+
+  /// Drinks, kept apart from the food weight.
+  final double ml;
   final double kcal;
   final double protein;
   final double carbs;
@@ -381,7 +420,10 @@ class _Totals extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: 8,
         children: [
-          Text('Total · ${fmtNum(grams)} g', style: ts(12, FontWeight.w400, AppColors.muted)),
+          Text(
+            'Total · ${[if (grams > 0) '${fmtNum(grams)} g', if (ml > 0) '${fmtNum(ml)} ml'].join(' · ')}',
+            style: ts(12, FontWeight.w400, AppColors.muted),
+          ),
           Text('${fmtNum(kcal)} kcal', style: ts(22, FontWeight.w800)),
           Row(
             spacing: 6,

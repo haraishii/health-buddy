@@ -5,9 +5,30 @@ import (
 	"time"
 )
 
+// requiredEnv sets what Load needs and clears optional settings a developer may have exported.
 func requiredEnv(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://x")
 	t.Setenv("JWT_SECRET", "0123456789abcdef0123456789abcdef")
+	for _, k := range []string{"OLLAMA_VISION_MODEL", "OLLAMA_VISION_TIMEOUT", "PHOTO_DAILY_LIMIT"} {
+		t.Setenv(k, "")
+	}
+}
+
+func TestLoadPhotoDailyLimit(t *testing.T) {
+	requiredEnv(t)
+	if c, err := Load(); err != nil || c.PhotoDailyLimit != 0 {
+		t.Fatalf("default limit = %d, err = %v; want 0 (no limit)", c.PhotoDailyLimit, err)
+	}
+	t.Setenv("PHOTO_DAILY_LIMIT", "20")
+	if c, err := Load(); err != nil || c.PhotoDailyLimit != 20 {
+		t.Fatalf("limit = %d, err = %v; want 20", c.PhotoDailyLimit, err)
+	}
+	for _, bad := range []string{"-1", "x"} {
+		t.Setenv("PHOTO_DAILY_LIMIT", bad)
+		if _, err := Load(); err == nil || err.Error() != "PHOTO_DAILY_LIMIT must be a whole number, 0 for no limit" {
+			t.Fatalf("%q: err = %v", bad, err)
+		}
+	}
 }
 
 func TestLoadVisionDefaults(t *testing.T) {
