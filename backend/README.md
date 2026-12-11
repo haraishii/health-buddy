@@ -106,6 +106,7 @@ an omitted date means "today" in the server's time zone.
 | `PATCH /api/v1/me` (settings) | also `reminder_daily, reminder_bedtime, bedtime_time (HH:MM), weekly_summary, language (en/id), clear_steps_target` | Profile > Settings |
 | `GET /api/v1/me/summary?date=` | Day totals, goal progress, Health Score, stress and activity level, tip | Home, Food, Profile, AI Coach |
 | `GET /api/v1/me/analytics?from=&to=` | Per-day series and Health Score, balance, averages, % of targets, trends, AI Insights sentences, recommendation | Analytics, Food |
+| `GET /api/v1/me/leaderboard?date=&limit=20` | Daily Leaderboard: own rank, Daily Points with a per-goal breakdown, top `limit` rows (1-100), yesterday's rank; see [Daily Leaderboard](#daily-leaderboard) | Home, Leaderboard |
 | `POST /api/v1/me/coach/ask` | `{question_id}` or `{text}` → structured answer from the user's data; restricted topics get the safe answer | AI Coach |
 | `GET /api/v1/me/coach/history` | Saved questions and answers, oldest first | AI Coach |
 | `GET/POST /api/v1/me/meals`, `DELETE .../{id}` | POST one of `food_id`, `barcode` or `custom{...}`, plus `meal_time`, `servings` | Food, Scan Meal |
@@ -121,6 +122,57 @@ an omitted date means "today" in the server's time zone.
 | `GET /api/v1/stress/questionnaire` | Package 4 questions, score bands, stress factors | Stress Check |
 | `GET /api/v1/coach/content` | Package 7: tips, quick questions, restricted topics, reminders, insight templates | AI Coach, Home |
 | `GET /healthz` | Database check | |
+
+The save endpoints (`POST /me/meals`, `POST /me/meals/batch`, `POST /me/exercises`, `POST /me/stress`,
+`POST /me/water`, `PUT /me/sleep/{date}`, `PUT /me/steps/{date}`) also return an optional
+`"leaderboard": {"points_before": 57, "points_after": 60}`: the user's Daily Points for that day before and
+after the save. It sits next to the existing fields (the JSON stays flat) and is left out when it could not be
+computed, so clients must treat it as optional. Saving the same photo batch again gives equal values.
+
+### Daily Leaderboard
+
+`GET /api/v1/me/leaderboard` ranks the day's players by Daily Points (0-100), earned by reaching the user's
+own targets; more than the target earns nothing extra. Ties go to the higher Health Score, then real users
+before sample players, then id.
+
+| Goal | Points | Rule |
+|---|---|---|
+| Exercise | 25 | minutes / `exercise_minutes_target` (30), capped at 100% |
+| Protein | 20 | protein / the user's target, capped |
+| Steps | 15 | steps / the user's steps target (default 8,000), capped |
+| Water | 15 | water / the user's target, capped |
+| Sleep | 15 | the Health Score sleep part, scaled to 15 |
+| Stress check-in | 10 | any stress log that day; the rating does not matter |
+
+- Protein, water and sleep need a complete profile (birth date and sex); exercise, steps and stress score
+  without one.
+- Weights are `app_defaults` keys `leaderboard_weight_*` (provisional, DUMMY). If the six do not add up to 100
+  the API uses 25/20/15/15/15/10 and logs one warning. `leaderboard_rank_by_health_score = 1` ranks by Health
+  Score instead; `leaderboard_sample_players_enabled = 0` hides the sample players.
+- Others are on the board when they opted in (`users.leaderboard_opt_in`, default true) and have a profile.
+  The caller always gets `me`; an opted-out caller gets `me.rank = null`, no entries and no `yesterday`.
+- Others only ever see `display_name` (first word of the name plus the last word's initial), an
+  `avatar_seed`, points and Health Score: never email, food, weight, sleep hours or stress levels.
+- The 19 sample players come from `leaderboard_sample_players` (migration 0007, DUMMY data) and always have
+  `is_sample: true`. Their points grow during the day in Asia/Jakarta and are the same for every caller.
+- `date` is the app's local date (like the other endpoints); `resets_at` is 00:00 after it in Asia/Jakarta.
+  `yesterday` is recomputed on request, so it is null for accounts created on the ranked day.
+- The board is computed on request (a few queries per player), which is fine below about 100 users.
+
+Example, shortened (the real `breakdown` has all six goals and `entries` has every row up to `limit`):
+
+```json
+{
+  "date": "2026-12-11", "resets_at": "2026-12-12T00:00:00+07:00",
+  "me": {"rank": 2, "points": 90, "health_score": 78,
+         "breakdown": [{"key": "exercise", "earned": 17, "max": 25}, {"key": "protein", "earned": 20, "max": 20}]},
+  "entries": [
+    {"rank": 1, "display_name": "Bima", "avatar_seed": "ued8abca8", "points": 100, "health_score": 86, "is_me": false, "is_sample": false},
+    {"rank": 3, "display_name": "Raka P.", "avatar_seed": "sample-01", "points": 70, "health_score": 77, "is_me": false, "is_sample": true}
+  ],
+  "total_players": 22, "yesterday": {"rank": 10, "total_players": 22}
+}
+```
 
 Example:
 

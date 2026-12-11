@@ -169,6 +169,7 @@ func (s *Server) createMeal(w http.ResponseWriter, r *http.Request, userID int64
 		args = append(args, c.Name, c.CaloriesKcal, c.ProteinG, c.CarbsG, c.FatG, c.FiberG, c.SugarG, c.SodiumMg)
 	}
 
+	before := s.dayPoints(r.Context(), userID, day)
 	item, err := queryOne[MealLog](r.Context(), s.db, `WITH m AS (`+insert+` RETURNING *)`+mealSelect, args...)
 	if isNoRows(err) {
 		writeError(w, http.StatusNotFound, "food or barcode not found")
@@ -180,7 +181,8 @@ func (s *Server) createMeal(w http.ResponseWriter, r *http.Request, userID int64
 	}
 	items := []MealLog{item}
 	if s.addMealLabels(w, r, items) {
-		writeJSON(w, http.StatusCreated, items[0])
+		writeJSON(w, http.StatusCreated,
+			mealResponse{MealLog: items[0], Leaderboard: s.pointsDeltaAfter(r.Context(), userID, day, before)})
 	}
 }
 
@@ -262,6 +264,7 @@ func (s *Server) createMealsBatch(w http.ResponseWriter, r *http.Request, userID
 	}
 
 	ctx := r.Context()
+	before := s.dayPoints(ctx, userID, day)
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		serverError(w, err)
@@ -281,7 +284,12 @@ func (s *Server) createMealsBatch(w http.ResponseWriter, r *http.Request, userID
 		}
 		if tag.RowsAffected() == 0 {
 			tx.Rollback(ctx)
-			s.writeMealLogs(w, r, http.StatusOK,
+			// Nothing new was logged, so the points did not change.
+			var same *pointsDelta
+			if before != nil {
+				same = &pointsDelta{PointsBefore: *before, PointsAfter: *before}
+			}
+			s.writeMealLogs(w, r, http.StatusOK, same,
 				`WITH m AS (SELECT * FROM meal_logs WHERE user_id = $1 AND batch_id = $2)`, ` ORDER BY m.id`,
 				userID, in.BatchID)
 			return
@@ -341,19 +349,21 @@ func (s *Server) createMealsBatch(w http.ResponseWriter, r *http.Request, userID
 		serverError(w, err)
 		return
 	}
-	s.writeMealLogs(w, r, http.StatusCreated, `WITH m AS (SELECT * FROM meal_logs WHERE id = ANY($1))`,
-		` ORDER BY array_position($1, m.id)`, ids)
+	s.writeMealLogs(w, r, http.StatusCreated, s.pointsDeltaAfter(ctx, userID, day, before),
+		`WITH m AS (SELECT * FROM meal_logs WHERE id = ANY($1))`, ` ORDER BY array_position($1, m.id)`, ids)
 }
 
-// writeMealLogs answers with the meal logs that cte (a CTE named m) selects, with their labels.
-func (s *Server) writeMealLogs(w http.ResponseWriter, r *http.Request, status int, cte, order string, args ...any) {
+// writeMealLogs answers with the meal logs that cte (a CTE named m) selects, with their labels, and the
+// optional leaderboard points (nil leaves the field out).
+func (s *Server) writeMealLogs(w http.ResponseWriter, r *http.Request, status int, points *pointsDelta, cte,
+	order string, args ...any) {
 	items, err := queryAll[MealLog](r.Context(), s.db, cte+mealSelect+order, args...)
 	if err != nil {
 		serverError(w, err)
 		return
 	}
 	if s.addMealLabels(w, r, items) {
-		writeJSON(w, status, map[string]any{"items": items})
+		writeJSON(w, status, withPoints(map[string]any{"items": items}, points))
 	}
 }
 
@@ -459,6 +469,7 @@ func (s *Server) createExercise(w http.ResponseWriter, r *http.Request, userID i
 		return
 	}
 
+	before := s.dayPoints(r.Context(), userID, day)
 	item, err := queryOne[ExerciseLog](r.Context(), s.db, `
 		WITH e AS (
 			INSERT INTO exercise_logs (user_id, logged_on, activity_id, minutes, met, weight_kg, calories_kcal, note)
@@ -473,7 +484,8 @@ func (s *Server) createExercise(w http.ResponseWriter, r *http.Request, userID i
 		serverError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, item)
+	writeJSON(w, http.StatusCreated,
+		exerciseResponse{ExerciseLog: item, Leaderboard: s.pointsDeltaAfter(r.Context(), userID, day, before)})
 }
 
 func (s *Server) deleteExercise(w http.ResponseWriter, r *http.Request, userID int64) {
@@ -547,6 +559,7 @@ func (s *Server) createStress(w http.ResponseWriter, r *http.Request, userID int
 		return
 	}
 
+	before := s.dayPoints(r.Context(), userID, day)
 	item, err := queryOne[StressLog](r.Context(), s.db, `
 		WITH l AS (INSERT INTO stress_logs (user_id, logged_on, level, factor_ids, note) VALUES ($1, $2, $3, $4, $5)
 		RETURNING *)`+stressSelect, userID, day, in.Level, in.FactorIDs, in.Note)
@@ -554,7 +567,8 @@ func (s *Server) createStress(w http.ResponseWriter, r *http.Request, userID int
 		serverError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, item)
+	writeJSON(w, http.StatusCreated,
+		stressResponse{StressLog: item, Leaderboard: s.pointsDeltaAfter(r.Context(), userID, day, before)})
 }
 
 // --- water, sleep, steps ---
@@ -582,6 +596,7 @@ func (s *Server) addWater(w http.ResponseWriter, r *http.Request, userID int64) 
 		return
 	}
 
+	before := s.dayPoints(r.Context(), userID, day)
 	var total int
 	err = s.db.QueryRow(r.Context(), `
 		WITH ins AS (INSERT INTO water_logs (user_id, logged_on, amount_ml) VALUES ($1, $2, $3) RETURNING amount_ml)
@@ -591,7 +606,8 @@ func (s *Server) addWater(w http.ResponseWriter, r *http.Request, userID int64) 
 		serverError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"date": day.Format(dateLayout), "total_ml": total})
+	writeJSON(w, http.StatusCreated, withPoints(map[string]any{"date": day.Format(dateLayout), "total_ml": total},
+		s.pointsDeltaAfter(r.Context(), userID, day, before)))
 }
 
 // putSleep: PUT /api/v1/me/sleep/2026-10-12 {"hours": 7.5}. The date is the morning the night ended.
@@ -611,6 +627,7 @@ func (s *Server) putSleep(w http.ResponseWriter, r *http.Request, userID int64) 
 		writeError(w, http.StatusBadRequest, "hours must be 0 to 24")
 		return
 	}
+	before := s.dayPoints(r.Context(), userID, day)
 	if _, err := s.db.Exec(r.Context(), `
 		INSERT INTO sleep_logs (user_id, sleep_date, hours) VALUES ($1, $2, $3)
 		ON CONFLICT (user_id, sleep_date) DO UPDATE SET hours = EXCLUDED.hours, updated_at = now()`,
@@ -618,7 +635,8 @@ func (s *Server) putSleep(w http.ResponseWriter, r *http.Request, userID int64) 
 		serverError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"date": day.Format(dateLayout), "hours": in.Hours})
+	writeJSON(w, http.StatusOK, withPoints(map[string]any{"date": day.Format(dateLayout), "hours": in.Hours},
+		s.pointsDeltaAfter(r.Context(), userID, day, before)))
 }
 
 // putSteps: PUT /api/v1/me/steps/2026-10-12 {"steps": 6240}. Each sync replaces the day's total.
@@ -642,6 +660,7 @@ func (s *Server) putSteps(w http.ResponseWriter, r *http.Request, userID int64) 
 	if in.Source == "" {
 		in.Source = "health_connect"
 	}
+	before := s.dayPoints(r.Context(), userID, day)
 	if _, err := s.db.Exec(r.Context(), `
 		INSERT INTO step_logs (user_id, step_date, steps, source) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (user_id, step_date) DO UPDATE SET steps = EXCLUDED.steps, source = EXCLUDED.source, updated_at = now()`,
@@ -649,5 +668,6 @@ func (s *Server) putSteps(w http.ResponseWriter, r *http.Request, userID int64) 
 		serverError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"date": day.Format(dateLayout), "steps": in.Steps})
+	writeJSON(w, http.StatusOK, withPoints(map[string]any{"date": day.Format(dateLayout), "steps": in.Steps},
+		s.pointsDeltaAfter(r.Context(), userID, day, before)))
 }
