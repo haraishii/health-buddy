@@ -2,8 +2,10 @@ package api
 
 import (
 	"hash/fnv"
+	"log"
 	"math"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -80,13 +82,21 @@ func dailyPoints(in pointsInput, w pointsWeights) DailyPoints {
 	return out
 }
 
-// pointsWeights reads leaderboard_weight_* from app_defaults, with the PRD numbers as defaults.
+func (w pointsWeights) sum() int {
+	return w.Exercise + w.Protein + w.Steps + w.Water + w.Sleep + w.Stress
+}
+
+// badWeightsWarning makes sure a wrong set of weights is logged once per process, not once per player.
+var badWeightsWarning sync.Once
+
+// pointsWeights reads leaderboard_weight_* from app_defaults, with the PRD numbers as defaults for missing keys.
+// Daily Points are out of 100, so a set that does not add up to exactly 100 is ignored and the defaults are used.
 func (p *period) pointsWeights() pointsWeights {
 	d := defaultPointsWeights
 	get := func(key string, def int) int {
 		return int(math.Round(math.Max(0, p.setting("leaderboard_weight_"+key, float64(def)))))
 	}
-	return pointsWeights{
+	w := pointsWeights{
 		Exercise: get("exercise", d.Exercise),
 		Protein:  get("protein", d.Protein),
 		Steps:    get("steps", d.Steps),
@@ -94,6 +104,14 @@ func (p *period) pointsWeights() pointsWeights {
 		Sleep:    get("sleep", d.Sleep),
 		Stress:   get("stress", d.Stress),
 	}
+	if w.sum() != 100 {
+		badWeightsWarning.Do(func() {
+			log.Printf("warning: app_defaults leaderboard_weight_* add up to %d, not 100; using the defaults "+
+				"25/20/15/15/15/10", w.sum())
+		})
+		return d
+	}
+	return w
 }
 
 // stepsTarget works without a complete profile: the user's own target, else app_defaults steps_target.

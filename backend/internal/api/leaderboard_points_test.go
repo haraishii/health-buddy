@@ -1,6 +1,11 @@
 package api
 
 import (
+	"bytes"
+	"log"
+	"os"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -61,18 +66,40 @@ func TestDailyPoints(t *testing.T) {
 	}
 }
 
+// Weights in app_defaults that do not add up to 100 are ignored: the defaults are used and one warning is logged.
 func TestDailyPointsTotalCappedAt100(t *testing.T) {
-	w := pointsWeights{Exercise: 40, Protein: 30, Steps: 20, Water: 20, Sleep: 20, Stress: 20} // sums to 150
-	in := pointsInput{
-		ExerciseMinutes: 30, ExerciseTarget: 30, ProteinG: 60, ProteinTarget: 60, Steps: 8000, StepsTarget: 8000,
-		WaterMl: 2000, WaterTarget: 2000, SleepScore: f64(100), StressLogged: true,
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	badWeightsWarning = sync.Once{}
+
+	d := day(0)
+	steps := 8000
+	d.ExerciseMinutes, d.ProteinG, d.Steps, d.WaterMl, d.SleepHours, d.StressAvg = 30, 60, &steps, 2000, f64(8), f64(5)
+	p := testPeriod(d)
+	for key, v := range map[string]float64{"exercise": 40, "protein": 30, "steps": 20, "water": 20, "sleep": 20, "stress": 20} {
+		p.settings["leaderboard_weight_"+key] = v // sums to 150
 	}
-	got := dailyPoints(in, w)
+
+	if w := p.pointsWeights(); w != defaultPointsWeights {
+		t.Errorf("weights = %+v, want the defaults %+v", w, defaultPointsWeights)
+	}
+	got := p.dailyPoints(d)
 	if got.Total != 100 {
-		t.Errorf("total = %d, want 100 when weights sum to 150", got.Total)
+		t.Errorf("total = %d, want 100", got.Total)
 	}
-	if e := earned(got); e["exercise"] != 40 || e["stress"] != 20 {
-		t.Errorf("breakdown must keep the per-goal points, got %v", e)
+	sum := 0
+	for _, g := range got.Goals {
+		sum += g.Earned
+	}
+	if sum != got.Total {
+		t.Errorf("breakdown sums to %d, total is %d", sum, got.Total)
+	}
+	if e := earned(got); e["exercise"] != 25 || e["stress"] != 10 {
+		t.Errorf("breakdown must use the default weights, got %v", e)
+	}
+	if n := strings.Count(logs.String(), "leaderboard_weight_* add up to 150"); n != 1 {
+		t.Errorf("want exactly one warning, got %d in %q", n, logs.String())
 	}
 }
 
@@ -170,6 +197,7 @@ func TestPeriodDailyPoints(t *testing.T) {
 			t.Errorf("defaults: got %+v, want %+v", w, defaultPointsWeights)
 		}
 		p.settings["leaderboard_weight_exercise"] = 40
+		p.settings["leaderboard_weight_protein"] = 5 // the six weights still add up to 100
 		p.settings["exercise_minutes_target"] = 20
 		if got := earned(p.dailyPoints(d))["exercise"]; got != 40 {
 			t.Errorf("exercise = %d, want 40", got)
