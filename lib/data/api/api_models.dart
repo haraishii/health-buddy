@@ -33,6 +33,7 @@ class ApiUser {
     this.bedtimeTime = '22:30',
     this.weeklySummary = false,
     this.language = 'en',
+    this.leaderboardOptIn = true,
   });
 
   factory ApiUser.fromJson(Map<String, dynamic> j) => ApiUser(
@@ -53,6 +54,8 @@ class ApiUser {
     bedtimeTime: j['bedtime_time'] as String? ?? '22:30',
     weeklySummary: j['weekly_summary'] as bool? ?? false,
     language: j['language'] as String? ?? 'en',
+    // Missing on an older server, where everyone is on the board.
+    leaderboardOptIn: j['leaderboard_opt_in'] as bool? ?? true,
   );
 
   final int id;
@@ -83,6 +86,9 @@ class ApiUser {
   /// 'en' or 'id'
   final String language;
 
+  /// "Show me on the leaderboard": false hides the user from everyone else's ranking.
+  final bool leaderboardOptIn;
+
   /// Daily targets need birth date and sex; calories burned needs weight.
   bool get profileComplete => birthDate != null && sex != null && weightKg != null;
 
@@ -104,6 +110,7 @@ class ApiUser {
     'bedtime_time': bedtimeTime,
     'weekly_summary': weeklySummary,
     'language': language,
+    'leaderboard_opt_in': leaderboardOptIn,
   };
 }
 

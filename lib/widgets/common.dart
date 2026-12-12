@@ -407,7 +407,7 @@ class Segmented extends StatelessWidget {
   }
 }
 
-/// Green toggle switch (200 ms).
+/// Green toggle switch (200 ms). The track is 32 px high; the touch target around it is 44 px.
 class ToggleSwitch extends StatelessWidget {
   const ToggleSwitch({super.key, required this.value, required this.onChanged, required this.label});
 
@@ -421,28 +421,35 @@ class ToggleSwitch extends StatelessWidget {
       toggled: value,
       label: label,
       child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: () => onChanged(!value),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          curve: Motion.standard,
+        child: SizedBox(
           width: 52,
-          height: 32,
-          padding: const EdgeInsets.all(3),
-          decoration: BoxDecoration(
-            color: value ? AppColors.green : const Color(0xFFD1D5DB),
-            borderRadius: BorderRadius.circular(99),
-          ),
-          child: AnimatedAlign(
-            duration: const Duration(milliseconds: 200),
-            curve: Motion.standard,
-            alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-            child: Container(
-              width: 26,
-              height: 26,
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                shape: BoxShape.circle,
-                boxShadow: [BoxShadow(color: Color(0x33000000), blurRadius: 3, offset: Offset(0, 1))],
+          height: 44,
+          child: Center(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              curve: Motion.standard,
+              width: 52,
+              height: 32,
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                color: value ? AppColors.green : const Color(0xFFD1D5DB),
+                borderRadius: BorderRadius.circular(99),
+              ),
+              child: AnimatedAlign(
+                duration: const Duration(milliseconds: 200),
+                curve: Motion.standard,
+                alignment: value ? Alignment.centerRight : Alignment.centerLeft,
+                child: Container(
+                  width: 26,
+                  height: 26,
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    shape: BoxShape.circle,
+                    boxShadow: [BoxShadow(color: Color(0x33000000), blurRadius: 3, offset: Offset(0, 1))],
+                  ),
+                ),
               ),
             ),
           ),
