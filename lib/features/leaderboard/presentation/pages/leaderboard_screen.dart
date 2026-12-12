@@ -66,56 +66,61 @@ class _Board extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(
-          child: AppRefresh(
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: EdgeInsets.fromLTRB(16, 0, 16, 24 + (pinned ? 0 : MediaQuery.paddingOf(context).bottom)),
-              children: [
-                Row(
-                  spacing: 10,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('${fmtWeekdayShort(date)}, ${fmtShortDate(date)}', style: ts(14, FontWeight.w600)),
-                          if (countdown != null)
-                            Text('Resets in $countdown', style: ts(13, FontWeight.w400, AppColors.muted)),
-                        ],
+          // The list ends above the system navigation bar; the pinned bar leaves room for it itself.
+          child: SafeArea(
+            top: false,
+            bottom: !pinned,
+            child: AppRefresh(
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                children: [
+                  Row(
+                    spacing: 10,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('${fmtWeekdayShort(date)}, ${fmtShortDate(date)}', style: ts(14, FontWeight.w600)),
+                            if (countdown != null)
+                              Text('Resets in $countdown', style: ts(13, FontWeight.w400, AppColors.muted)),
+                          ],
+                        ),
                       ),
+                      OutlineChipButton(
+                        label: 'How points work',
+                        icon: Icons.help_outline_rounded,
+                        onTap: () => showPointsSheet(context, me),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  if (board.yesterday case final yesterday?)
+                    _Note(
+                      Icons.history_rounded,
+                      'Yesterday you finished #${yesterday.rank} of ${yesterday.totalPlayers}',
                     ),
-                    OutlineChipButton(
-                      label: 'How points work',
-                      icon: Icons.help_outline_rounded,
-                      onTap: () => showPointsSheet(context, me),
+                  if (rank == null)
+                    const _Note(
+                      Icons.visibility_off_outlined,
+                      'You are hidden from the ranking. Your points still count for you.',
                     ),
+                  // "Start climbing" makes no sense without a rank.
+                  if (hint != null && (rank != null || !profileComplete)) _Note(Icons.lightbulb_outline_rounded, hint),
+                  if (rank == null)
+                    AppCard(child: PointsBreakdown(me: me))
+                  else ...[
+                    for (final entry in rows)
+                      Padding(padding: const EdgeInsets.only(bottom: 6), child: _PlayerRow(entry)),
+                    const SizedBox(height: 6),
+                    if (board.entries.any((e) => e.isSample))
+                      Text('Sample players are demo data, not real people.', style: note),
                   ],
-                ),
-                const SizedBox(height: 12),
-                if (board.yesterday case final yesterday?)
-                  _Note(
-                    Icons.history_rounded,
-                    'Yesterday you finished #${yesterday.rank} of ${yesterday.totalPlayers}',
-                  ),
-                if (rank == null)
-                  const _Note(
-                    Icons.visibility_off_outlined,
-                    'You are hidden from the ranking. Your points still count for you.',
-                  ),
-                // "Start climbing" makes no sense without a rank.
-                if (hint != null && (rank != null || !profileComplete)) _Note(Icons.lightbulb_outline_rounded, hint),
-                if (rank == null)
-                  AppCard(child: PointsBreakdown(me: me))
-                else ...[
-                  for (final entry in rows)
-                    Padding(padding: const EdgeInsets.only(bottom: 6), child: _PlayerRow(entry)),
-                  const SizedBox(height: 6),
-                  if (board.entries.any((e) => e.isSample))
-                    Text('Sample players are demo data, not real people.', style: note),
+                  if (rank == null) const SizedBox(height: 12),
+                  Text('Health Buddy gives lifestyle tips, not medical advice.', style: note),
                 ],
-                if (rank == null) const SizedBox(height: 12),
-                Text('Health Buddy gives lifestyle tips, not medical advice.', style: note),
-              ],
+              ),
             ),
           ),
         ),

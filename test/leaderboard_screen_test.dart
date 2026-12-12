@@ -254,6 +254,50 @@ void main() {
     expect(sheet, findsNothing);
   });
 
+  group('with a 48 px Android navigation bar', () {
+    const nav = FakeViewPadding(bottom: 48);
+    const size = Size(390, 900);
+    final footnote = find.textContaining('not medical advice');
+
+    testWidgets('nothing in the list is drawn behind it', (tester) async {
+      tester.view
+        ..padding = nav
+        ..viewPadding = nav;
+      await _pumpScreen(tester, () => _json(_board()), size: size);
+      expect(tester.getRect(find.byType(ListView)).bottom, lessThanOrEqualTo(size.height - 48));
+      await _scrollThrough(tester, find.byType(ListView));
+      await _settle(tester);
+      expect(tester.getRect(footnote).bottom, lessThanOrEqualTo(size.height - 48));
+    });
+
+    testWidgets('the pinned bar covers no row: the last row and the footnote scroll above it', (tester) async {
+      tester.view
+        ..padding = nav
+        ..viewPadding = nav;
+      await _pumpScreen(tester, () => _json(_board(rank: 15)), size: size);
+      await _scrollThrough(tester, find.byType(ListView));
+      await _settle(tester);
+      final position = tester.getRect(find.textContaining('Your position'));
+      expect(position.bottom, lessThanOrEqualTo(size.height - 48));
+      expect(tester.getRect(find.byType(ListView)).bottom, lessThan(position.top));
+      expect(find.text('Player10 P.').hitTestable(), findsOneWidget);
+      expect(tester.getRect(footnote).bottom, lessThan(tester.getRect(find.byType(ListView)).bottom));
+    });
+
+    testWidgets('the points sheet ends above it', (tester) async {
+      tester.view
+        ..padding = nav
+        ..viewPadding = nav;
+      await _pumpScreen(tester, () => _json(_board()), size: const Size(360, 640));
+      await tester.tap(find.text('How points work'));
+      await _settle(tester);
+      final scroll = find.descendant(of: find.byType(PointsSheet), matching: find.byType(SingleChildScrollView));
+      await _scrollThrough(tester, scroll);
+      expect(tester.getRect(scroll).bottom, lessThanOrEqualTo(640 - 48));
+      expect(tester.getRect(find.textContaining('Ties are broken')).bottom, lessThanOrEqualTo(640 - 48));
+    });
+  });
+
   for (final scale in [1.0, 1.3]) {
     testWidgets('360 x 640 phone, text scale $scale: no overflow in any state or in the sheet', (tester) async {
       final states = <String, (FutureOr<http.Response> Function(), bool)>{
