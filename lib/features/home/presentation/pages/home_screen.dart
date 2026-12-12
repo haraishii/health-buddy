@@ -438,75 +438,112 @@ Future<double?> showNumberSheet(
   double? initial,
   bool decimals = false,
   String? hint,
-}) {
-  final controller = TextEditingController(
-    text: initial == null || initial == 0 ? '' : (decimals ? '$initial' : '${initial.round()}'),
-  );
-  String? error;
-  return showModalBottomSheet<double>(
-    context: context,
-    showDragHandle: true,
-    isScrollControlled: true,
-    backgroundColor: Colors.white,
-    builder: (sheetContext) => StatefulBuilder(
-      builder: (sheetContext, setSheetState) {
-        void submit() {
-          final v = double.tryParse(controller.text.trim().replaceAll(',', '.'));
-          if (v == null || v < min || v > max) {
-            setSheetState(() => error = 'Enter a number from ${fmtNum(min)} to ${fmtNum(max)}');
-            return;
-          }
-          Navigator.of(sheetContext).pop(v);
-        }
+}) => showModalBottomSheet<double>(
+  context: context,
+  showDragHandle: true,
+  isScrollControlled: true,
+  backgroundColor: Colors.white,
+  builder: (_) =>
+      _NumberSheet(title: title, unit: unit, min: min, max: max, initial: initial, decimals: decimals, hint: hint),
+);
 
-        return Padding(
-          padding: EdgeInsets.fromLTRB(20, 0, 20, 16 + MediaQuery.viewInsetsOf(sheetContext).bottom),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 12,
-            children: [
-              Text(title, style: ts(20, FontWeight.w700)),
-              if (hint != null) Text(hint, style: ts(13, FontWeight.w400, AppColors.muted)),
-              TextField(
-                controller: controller,
-                autofocus: true,
-                keyboardType: TextInputType.numberWithOptions(decimal: decimals),
-                textInputAction: TextInputAction.done,
-                onSubmitted: (_) => submit(),
-                style: ts(28, FontWeight.w800),
-                decoration: InputDecoration(
-                  suffixText: unit,
-                  suffixStyle: ts(16, FontWeight.w400, AppColors.muted),
-                  errorText: error,
-                  filled: true,
-                  fillColor: Colors.white,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: const BorderSide(color: AppColors.borderStrong),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: const BorderSide(color: AppColors.green, width: 1.5),
-                  ),
-                  errorBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: const BorderSide(color: AppColors.red),
-                  ),
-                  focusedErrorBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: const BorderSide(color: AppColors.red, width: 1.5),
-                  ),
-                ),
+/// Owns the text controller, so it lives until the sheet has finished sliding out. Disposing it when the sheet's
+/// future completes is too early: the field is still on screen then, and rebuilding it crashes.
+class _NumberSheet extends StatefulWidget {
+  const _NumberSheet({
+    required this.title,
+    required this.unit,
+    required this.min,
+    required this.max,
+    required this.initial,
+    required this.decimals,
+    required this.hint,
+  });
+
+  final String title;
+  final String unit;
+  final double min;
+  final double max;
+  final double? initial;
+  final bool decimals;
+  final String? hint;
+
+  @override
+  State<_NumberSheet> createState() => _NumberSheetState();
+}
+
+class _NumberSheetState extends State<_NumberSheet> {
+  late final _controller = TextEditingController(
+    text: switch (widget.initial) {
+      null || 0 => '',
+      final v => widget.decimals ? '$v' : '${v.round()}',
+    },
+  );
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final v = double.tryParse(_controller.text.trim().replaceAll(',', '.'));
+    if (v == null || v < widget.min || v > widget.max) {
+      setState(() => _error = 'Enter a number from ${fmtNum(widget.min)} to ${fmtNum(widget.max)}');
+      return;
+    }
+    Navigator.of(context).pop(v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(20, 0, 20, 16 + MediaQuery.viewInsetsOf(context).bottom),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
+        children: [
+          Text(widget.title, style: ts(20, FontWeight.w700)),
+          if (widget.hint case final hint?) Text(hint, style: ts(13, FontWeight.w400, AppColors.muted)),
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            keyboardType: TextInputType.numberWithOptions(decimal: widget.decimals),
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => _submit(),
+            style: ts(28, FontWeight.w800),
+            decoration: InputDecoration(
+              suffixText: widget.unit,
+              suffixStyle: ts(16, FontWeight.w400, AppColors.muted),
+              errorText: _error,
+              filled: true,
+              fillColor: Colors.white,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: AppColors.borderStrong),
               ),
-              PrimaryButton(label: 'Save', onTap: submit),
-            ],
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: AppColors.green, width: 1.5),
+              ),
+              errorBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: AppColors.red),
+              ),
+              focusedErrorBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: AppColors.red, width: 1.5),
+              ),
+            ),
           ),
-        );
-      },
-    ),
-  ).whenComplete(controller.dispose);
+          PrimaryButton(label: 'Save', onTap: _submit),
+        ],
+      ),
+    );
+  }
 }
 
 class _QuickTile extends StatelessWidget {

@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:health_buddy/app/health_buddy_app.dart';
 import 'package:health_buddy/app/navigation/app_tab_controller.dart';
@@ -91,6 +91,7 @@ http.Client _fakeBackend() => MockClient((request) async {
       'recommendation': 'Walk 20 minutes after class.',
       'tips': <Object>[],
     },
+    _ when path.contains('/me/steps/') || path.contains('/me/sleep/') => {'date': '2026-10-14'},
     _ => {'error': 'not found'},
   };
   final status = body is Map && body.containsKey('error') ? 404 : 200;
@@ -162,6 +163,44 @@ void main() {
     await tester.pump(const Duration(minutes: 2));
     expect(calls, 2);
   });
+
+  // The sheet is still on screen while it slides down, so its text field must stay usable until it is gone.
+  for (final (label, value, toast) in [
+    ('Steps', '7000', 'Steps saved: 7,000'),
+    ('Sleep last night', '8', 'Sleep saved: 8 h'),
+  ]) {
+    for (final save in [true, false]) {
+      testWidgets('$label sheet closes without errors after ${save ? 'saving' : 'cancelling'}', (tester) async {
+        currentTab.value = 0;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(HealthBuddyApp(session: await signedInSession()));
+        await settle(tester);
+
+        await tester.tap(find.text(label));
+        await settle(tester);
+        final field = find.byType(TextField);
+        expect(field, findsOneWidget);
+        tester.view.viewInsets = const FakeViewPadding(bottom: 750);
+        await tester.enterText(field, value);
+        await tester.pump();
+        if (save) {
+          await tester.tap(find.text('Save'));
+        } else {
+          await tester.tapAt(const Offset(400, 10)); // the dimmed page above the sheet
+        }
+
+        // Like on a phone, the keyboard goes down while the sheet slides out, which rebuilds the field.
+        for (var inset = 700.0; inset >= 0; inset -= 50) {
+          tester.view.viewInsets = FakeViewPadding(bottom: inset);
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await settle(tester);
+        expect(tester.takeException(), isNull);
+        expect(field, findsNothing);
+        expect(find.text(toast), save ? findsOneWidget : findsNothing);
+      });
+    }
+  }
 
   testWidgets('Signed out users see the login screen, and log out returns there', (tester) async {
     final session = Session(store: MemorySessionStore());
