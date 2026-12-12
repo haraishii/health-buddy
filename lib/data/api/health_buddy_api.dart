@@ -68,6 +68,7 @@ class HealthBuddyApi {
     String? bedtimeTime,
     bool? weeklySummary,
     String? language,
+    bool? leaderboardOptIn,
   }) async {
     final body = <String, Object>{
       'name': ?name,
@@ -84,6 +85,7 @@ class HealthBuddyApi {
       'bedtime_time': ?bedtimeTime,
       'weekly_summary': ?weeklySummary,
       'language': ?language,
+      'leaderboard_opt_in': ?leaderboardOptIn,
     };
     return ApiUser.fromJson(await client.patch('$_v1/me', body) as Map<String, dynamic>);
   }

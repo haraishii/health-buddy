@@ -33,16 +33,21 @@ type User struct {
 	BedtimeTime     string `json:"bedtime_time"` // HH:MM
 	WeeklySummary   bool   `json:"weekly_summary"`
 	Language        string `json:"language"`
+
+	// False hides the user from everyone else's leaderboard.
+	LeaderboardOptIn bool `json:"leaderboard_opt_in"`
 }
 
 const userColumns = `id, email, name, status, birth_date, sex, height_cm, weight_kg, life_stage, steps_target, created_at,
-	reminder_daily, reminder_bedtime, to_char(bedtime_time, 'HH24:MI'), weekly_summary, language`
+	reminder_daily, reminder_bedtime, to_char(bedtime_time, 'HH24:MI'), weekly_summary, language,
+	leaderboard_opt_in`
 
 func scanUser(row pgx.Row) (User, error) {
 	var u User
 	var birth *time.Time
 	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.Status, &birth, &u.Sex, &u.HeightCm, &u.WeightKg, &u.LifeStage,
-		&u.StepsTarget, &u.CreatedAt, &u.ReminderDaily, &u.ReminderBedtime, &u.BedtimeTime, &u.WeeklySummary, &u.Language)
+		&u.StepsTarget, &u.CreatedAt, &u.ReminderDaily, &u.ReminderBedtime, &u.BedtimeTime, &u.WeeklySummary, &u.Language,
+		&u.LeaderboardOptIn)
 	if birth != nil {
 		s := birth.Format(dateLayout)
 		u.BirthDate = &s
@@ -167,27 +172,33 @@ func (s *Server) getMe(w http.ResponseWriter, r *http.Request, userID int64) {
 	writeJSON(w, http.StatusOK, u)
 }
 
+// updateMeInput is the body of PATCH /me. nil means the field was not sent and stays as it is.
+type updateMeInput struct {
+	Name        *string  `json:"name"`
+	Status      *string  `json:"status"`
+	BirthDate   *string  `json:"birth_date"`
+	Sex         *string  `json:"sex"`
+	HeightCm    *float64 `json:"height_cm"`
+	WeightKg    *float64 `json:"weight_kg"`
+	LifeStage   *string  `json:"life_stage"`
+	StepsTarget *int     `json:"steps_target"`
+
+	ReminderDaily   *bool   `json:"reminder_daily"`
+	ReminderBedtime *bool   `json:"reminder_bedtime"`
+	BedtimeTime     *string `json:"bedtime_time"`
+	WeeklySummary   *bool   `json:"weekly_summary"`
+	Language        *string `json:"language"`
+
+	// "Show me on the leaderboard".
+	LeaderboardOptIn *bool `json:"leaderboard_opt_in"`
+
+	// steps_target cannot be cleared with null in a COALESCE update, so this flag does it.
+	ClearStepsTarget bool `json:"clear_steps_target"`
+}
+
 // updateMe changes only the fields that are present in the body.
 func (s *Server) updateMe(w http.ResponseWriter, r *http.Request, userID int64) {
-	var in struct {
-		Name        *string  `json:"name"`
-		Status      *string  `json:"status"`
-		BirthDate   *string  `json:"birth_date"`
-		Sex         *string  `json:"sex"`
-		HeightCm    *float64 `json:"height_cm"`
-		WeightKg    *float64 `json:"weight_kg"`
-		LifeStage   *string  `json:"life_stage"`
-		StepsTarget *int     `json:"steps_target"`
-
-		ReminderDaily   *bool   `json:"reminder_daily"`
-		ReminderBedtime *bool   `json:"reminder_bedtime"`
-		BedtimeTime     *string `json:"bedtime_time"`
-		WeeklySummary   *bool   `json:"weekly_summary"`
-		Language        *string `json:"language"`
-
-		// steps_target cannot be cleared with null in a COALESCE update, so this flag does it.
-		ClearStepsTarget bool `json:"clear_steps_target"`
-	}
+	var in updateMeInput
 	if !decode(w, r, &in) {
 		return
 	}
@@ -227,11 +238,13 @@ func (s *Server) updateMe(w http.ResponseWriter, r *http.Request, userID int64) 
 			bedtime_time = COALESCE($13::text::time, bedtime_time),
 			weekly_summary = COALESCE($14, weekly_summary),
 			language = COALESCE($15, language),
+			leaderboard_opt_in = COALESCE($16, leaderboard_opt_in),
 			updated_at = now()
 		WHERE id = $1
 		RETURNING `+userColumns,
 		userID, in.Name, in.Status, birth, in.Sex, in.HeightCm, in.WeightKg, in.LifeStage, in.StepsTarget,
-		in.ClearStepsTarget, in.ReminderDaily, in.ReminderBedtime, in.BedtimeTime, in.WeeklySummary, in.Language))
+		in.ClearStepsTarget, in.ReminderDaily, in.ReminderBedtime, in.BedtimeTime, in.WeeklySummary, in.Language,
+		in.LeaderboardOptIn))
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23514" {
 		writeError(w, http.StatusBadRequest,

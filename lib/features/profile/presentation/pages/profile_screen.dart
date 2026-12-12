@@ -37,24 +37,38 @@ class _ProfileBody extends StatefulWidget {
 }
 
 class _ProfileBodyState extends State<_ProfileBody> {
-  // Switch values while a change is being saved, so the toggle moves at once.
+  // Switch values the user chose, shown until the reloaded summary has them, so a switch moves at once and does
+  // not jump back while the new data loads.
   final _pending = <String, bool>{};
+  final _saving = <String>{};
+
+  @override
+  void didUpdateWidget(_ProfileBody old) {
+    super.didUpdateWidget(old);
+    if (widget.summary != old.summary) _pending.removeWhere((key, _) => !_saving.contains(key));
+  }
 
   static String _number(double? v) => v == null ? '–' : (v == v.roundToDouble() ? '${v.round()}' : '$v');
 
   /// Saves a setting; updateProfile already reloads the screens, errors become a toast.
-  Future<void> _saveSetting(Future<void> Function(Session s) save) async {
+  /// Returns true when it was saved.
+  Future<bool> _saveSetting(Future<void> Function(Session s) save) async {
     try {
       await save(SessionScope.of(context));
+      return true;
     } on ApiException catch (e) {
       if (mounted) showToast(context, e.message, icon: Icons.error_outline_rounded);
+      return false;
     }
   }
 
   Future<void> _toggle(String key, bool value, Future<void> Function(Session s) save) async {
+    // One save at a time per switch: two could reach the server in the wrong order.
+    if (!_saving.add(key)) return;
     setState(() => _pending[key] = value);
-    await _saveSetting(save);
-    if (mounted) setState(() => _pending.remove(key));
+    final saved = await _saveSetting(save);
+    _saving.remove(key);
+    if (!saved && mounted) setState(() => _pending.remove(key));
   }
 
   Future<void> _pickBedtime(ApiUser user) async {
@@ -150,12 +164,37 @@ class _ProfileBodyState extends State<_ProfileBody> {
     ),
   );
 
-  Widget _switchRow(String key, String label, bool value, Future<void> Function(Session s, bool v) save) => Row(
-    children: [
-      Expanded(child: Text(label, style: ts(15))),
-      ToggleSwitch(label: label, value: _pending[key] ?? value, onChanged: (v) => _toggle(key, v, (s) => save(s, v))),
-    ],
-  );
+  /// [helper] explains the setting in small text below the label, for the value the switch shows.
+  Widget _switchRow(
+    String key,
+    String label,
+    bool value,
+    Future<void> Function(Session s, bool v) save, {
+    String Function(bool on)? helper,
+  }) {
+    final on = _pending[key] ?? value;
+    final text = Text(label, style: ts(15));
+    return Row(
+      spacing: 10,
+      children: [
+        Expanded(
+          child: helper == null
+              ? text
+              : Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      text,
+                      Text(helper(on), style: ts(12, FontWeight.w400, AppColors.muted)),
+                    ],
+                  ),
+                ),
+        ),
+        ToggleSwitch(label: label, value: on, onChanged: (v) => _toggle(key, v, (s) => save(s, v))),
+      ],
+    );
+  }
 
   Widget _connectedRow(String title, String subtitle, Widget trailing) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 8),
@@ -341,6 +380,15 @@ class _ProfileBodyState extends State<_ProfileBody> {
                 'Weekly AI summary',
                 user.weeklySummary,
                 (s, v) => s.updateProfile(weeklySummary: v),
+              ),
+              _switchRow(
+                'leaderboard',
+                'Show me on the leaderboard',
+                user.leaderboardOptIn,
+                (s, v) => s.updateProfile(leaderboardOptIn: v),
+                helper: (on) =>
+                    "Others see your first name, last initial, points and today's Health Score."
+                    '${on ? '' : '\nYou are hidden from the ranking. Your own points still count.'}',
               ),
               _linkRow('Privacy & data'),
               _linkRow(

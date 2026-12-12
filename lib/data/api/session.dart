@@ -162,6 +162,7 @@ class Session extends ChangeNotifier {
     String? bedtimeTime,
     bool? weeklySummary,
     String? language,
+    bool? leaderboardOptIn,
   }) async {
     await _setUser(
       await api.updateMe(
@@ -179,6 +180,7 @@ class Session extends ChangeNotifier {
         bedtimeTime: bedtimeTime,
         weeklySummary: weeklySummary,
         language: language,
+        leaderboardOptIn: leaderboardOptIn,
       ),
     );
     dataChanged();
