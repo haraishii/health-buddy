@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../data/api/api_client.dart';
@@ -21,6 +23,7 @@ class ApiBuilder<T extends Object> extends StatefulWidget {
     required this.builder,
     required this.loading,
     this.errorBuilder,
+    this.retryAfter,
   });
 
   final String cacheKey;
@@ -30,6 +33,10 @@ class ApiBuilder<T extends Object> extends StatefulWidget {
 
   /// Replaces the [ErrorState] card where it does not fit, e.g. in a slim bar.
   final Widget Function(BuildContext context, VoidCallback retry)? errorBuilder;
+
+  /// When set, a timeout or network error with nothing to show is retried once after this delay, still showing
+  /// [loading], before the error appears.
+  final Duration? retryAfter;
 
   @override
   State<ApiBuilder<T>> createState() => _ApiBuilderState<T>();
@@ -41,6 +48,8 @@ class _ApiBuilderState<T extends Object> extends State<ApiBuilder<T>> {
   String? _error;
   bool _networkError = false;
   int _request = 0;
+  Timer? _retryTimer;
+  bool _autoRetried = false;
 
   @override
   void didChangeDependencies() {
@@ -60,17 +69,20 @@ class _ApiBuilderState<T extends Object> extends State<ApiBuilder<T>> {
     if (old.cacheKey != widget.cacheKey) {
       _data = _session!.cached<T>(widget.cacheKey);
       _error = null;
+      _autoRetried = false;
       _fetch();
     }
   }
 
   @override
   void dispose() {
+    _retryTimer?.cancel();
     _session?.dataVersion.removeListener(_fetch);
     super.dispose();
   }
 
   Future<void> _fetch() async {
+    _retryTimer?.cancel();
     final id = ++_request;
     final key = widget.cacheKey;
     try {
@@ -83,6 +95,12 @@ class _ApiBuilderState<T extends Object> extends State<ApiBuilder<T>> {
       }
     } on ApiException catch (e) {
       if (mounted && id == _request) {
+        final retryAfter = widget.retryAfter;
+        if (retryAfter != null && e.isNetwork && _data == null && !_autoRetried) {
+          _autoRetried = true;
+          _retryTimer = Timer(retryAfter, _fetch);
+          return;
+        }
         setState(() {
           _error = e.message;
           _networkError = e.isNetwork;

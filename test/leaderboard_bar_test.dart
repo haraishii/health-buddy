@@ -8,6 +8,7 @@ import 'package:health_buddy/data/api/api_client.dart';
 import 'package:health_buddy/data/api/session.dart';
 import 'package:health_buddy/features/home/presentation/pages/home_screen.dart';
 import 'package:health_buddy/features/leaderboard/presentation/leaderboard_bar.dart';
+import 'package:health_buddy/features/leaderboard/presentation/leaderboard_builder.dart';
 import 'package:health_buddy/features/leaderboard/presentation/pages/leaderboard_screen.dart';
 import 'package:health_buddy/theme.dart';
 import 'package:health_buddy/widgets/api_builder.dart';
@@ -204,10 +205,55 @@ void main() {
     expect(find.text('Could not load the ranking'), findsNothing);
   });
 
+  testWidgets('a timeout or network error is retried once after 5 s, with the skeleton still showing', (tester) async {
+    var calls = 0;
+    await _pumpHome(tester, () {
+      calls++;
+      if (calls == 1) throw http.ClientException('asleep');
+      return _json(_board());
+    });
+    final bar = find.byType(LeaderboardBar);
+    expect(calls, 1);
+    expect(find.descendant(of: bar, matching: find.byType(Shimmer)), findsOneWidget);
+    expect(find.text('Could not load the ranking'), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+    await _settle(tester);
+    expect(calls, 2);
+    expect(find.text('#4 of 20 today · 82 pts'), findsOneWidget);
+  });
+
+  testWidgets('after the one automatic retry the error shows, and nothing retries by itself', (tester) async {
+    var calls = 0;
+    await _pumpHome(tester, () {
+      calls++;
+      return Completer<http.Response>().future; // never answers: the client's 20 s timeout
+    });
+    await _timeOut(tester);
+    expect(find.text('Could not load the ranking'), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+    expect(calls, 2);
+    await _timeOut(tester);
+    await _settle(tester);
+    expect(find.text('Could not load the ranking'), findsOneWidget);
+    await tester.pump(const Duration(minutes: 2));
+    expect(calls, 2);
+  });
+
+  testWidgets('a server error is not retried automatically', (tester) async {
+    var calls = 0;
+    await _pumpHome(tester, () {
+      calls++;
+      return http.Response('{"error": "down"}', 500);
+    });
+    expect(find.text('Could not load the ranking'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 30));
+    expect(calls, 1);
+  });
+
   testWidgets('zero points: says how to start', (tester) async {
     await _pumpHome(tester, () => _json(_board(rank: 20, points: 0)));
     expect(find.text('#20 of 20 today · 0 pts'), findsOneWidget);
-    expect(find.text('Log water, steps or a workout to start climbing'), findsOneWidget);
+    expect(find.text('Log water, steps or a stress check to start climbing'), findsOneWidget);
   });
 
   testWidgets('incomplete profile: says which points are missing, also with zero points', (tester) async {
