@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../../features/leaderboard/data/leaderboard_models.dart';
 import 'api_client.dart';
 import 'api_models.dart';
 
@@ -13,6 +14,17 @@ class HealthBuddyApi {
   static const _v1 = '/api/v1';
 
   static String _day(DateTime? d) => apiDate(d ?? DateTime.now());
+
+  /// Called after every successful log save with the Daily Points before and after it, or null when the
+  /// server did not send them. [Session] listens here, so the save methods keep their return types.
+  void Function(PointsDelta? points)? onLogSaved;
+
+  /// Waits for a log save on [day], reports its points to [onLogSaved] and returns the response.
+  Future<dynamic> _saveLog(String day, Future<dynamic> request) async {
+    final response = await request;
+    onLogSaved?.call(PointsDelta.fromSave(response, date: day));
+    return response;
+  }
 
   // --- auth ---
 
@@ -93,15 +105,17 @@ class HealthBuddyApi {
     String? barcode,
     double servings = 1,
     DateTime? date,
-  }) async => MealLog.fromJson(
-    await client.post('$_v1/me/meals', {
-      'date': _day(date),
+  }) async {
+    final day = _day(date);
+    final request = client.post('$_v1/me/meals', {
+      'date': day,
       'meal_time': mealTime,
       'food_id': ?foodId,
       'barcode': ?barcode,
       'servings': servings,
-    }) as Map<String, dynamic>,
-  );
+    });
+    return MealLog.fromJson(await _saveLog(day, request) as Map<String, dynamic>);
+  }
 
   /// Log something that is not in the database, e.g. an edited Scan Meal photo result. Values are per serving.
   Future<MealLog> addCustomMeal({
@@ -113,14 +127,16 @@ class HealthBuddyApi {
     double fatG = 0,
     double servings = 1,
     DateTime? date,
-  }) async => MealLog.fromJson(
-    await client.post('$_v1/me/meals', {
-      'date': _day(date),
+  }) async {
+    final day = _day(date);
+    final request = client.post('$_v1/me/meals', {
+      'date': day,
       'meal_time': mealTime,
       'servings': servings,
       'custom': {'name': name, 'calories_kcal': caloriesKcal, 'protein_g': proteinG, 'carbs_g': carbsG, 'fat_g': fatG},
-    }) as Map<String, dynamic>,
-  );
+    });
+    return MealLog.fromJson(await _saveLog(day, request) as Map<String, dynamic>);
+  }
 
   Future<void> deleteMeal(int id) => client.delete('$_v1/me/meals/$id');
 
@@ -139,12 +155,14 @@ class HealthBuddyApi {
     DateTime? date,
     String? batchId,
   }) async {
-    final json = await client.post('$_v1/me/meals/batch', {
-      'date': _day(date),
+    final day = _day(date);
+    final request = client.post('$_v1/me/meals/batch', {
+      'date': day,
       'meal_time': mealTime,
       'items': [for (final i in items) i.toBatchJson()],
       'batch_id': ?batchId,
-    }) as Map<String, dynamic>;
+    });
+    final json = await _saveLog(day, request) as Map<String, dynamic>;
     return [for (final m in json['items'] as List) MealLog.fromJson(m as Map<String, dynamic>)];
   }
 
@@ -164,14 +182,16 @@ class HealthBuddyApi {
     required int minutes,
     String? note,
     DateTime? date,
-  }) async => ExerciseLog.fromJson(
-    await client.post('$_v1/me/exercises', {
-      'date': _day(date),
+  }) async {
+    final day = _day(date);
+    final request = client.post('$_v1/me/exercises', {
+      'date': day,
       'activity_id': activityId,
       'minutes': minutes,
       'note': ?note,
-    }) as Map<String, dynamic>,
-  );
+    });
+    return ExerciseLog.fromJson(await _saveLog(day, request) as Map<String, dynamic>);
+  }
 
   Future<void> deleteExercise(int id) => client.delete('$_v1/me/exercises/$id');
 
@@ -188,25 +208,43 @@ class HealthBuddyApi {
     List<String> factorIds = const [],
     String? note,
     DateTime? date,
-  }) async => StressLog.fromJson(
-    await client.post('$_v1/me/stress', {'date': _day(date), 'level': level, 'factor_ids': factorIds, 'note': ?note})
-        as Map<String, dynamic>,
-  );
+  }) async {
+    final day = _day(date);
+    final request = client.post('$_v1/me/stress', {
+      'date': day,
+      'level': level,
+      'factor_ids': factorIds,
+      'note': ?note,
+    });
+    return StressLog.fromJson(await _saveLog(day, request) as Map<String, dynamic>);
+  }
 
   /// Returns the day's total in ml.
   Future<int> addWater({int amountMl = 250, DateTime? date}) async {
-    final json =
-        await client.post('$_v1/me/water', {'date': _day(date), 'amount_ml': amountMl}) as Map<String, dynamic>;
+    final day = _day(date);
+    final request = client.post('$_v1/me/water', {'date': day, 'amount_ml': amountMl});
+    final json = await _saveLog(day, request) as Map<String, dynamic>;
     return json['total_ml'] as int;
   }
 
   /// [date] is the morning the night ended ("Sleep last night").
-  Future<void> setSleep({required double hours, DateTime? date}) =>
-      client.put('$_v1/me/sleep/${_day(date)}', {'hours': hours});
+  Future<void> setSleep({required double hours, DateTime? date}) {
+    final day = _day(date);
+    return _saveLog(day, client.put('$_v1/me/sleep/$day', {'hours': hours}));
+  }
 
   /// Daily total from Health Connect / HealthKit; replaces the stored value.
-  Future<void> setSteps({required int steps, DateTime? date, String source = 'health_connect'}) =>
-      client.put('$_v1/me/steps/${_day(date)}', {'steps': steps, 'source': source});
+  Future<void> setSteps({required int steps, DateTime? date, String source = 'health_connect'}) {
+    final day = _day(date);
+    return _saveLog(day, client.put('$_v1/me/steps/$day', {'steps': steps, 'source': source}));
+  }
+
+  // --- leaderboard ---
+
+  /// The day's ranking with the top [limit] rows (1-100). Throws ApiException 404 on a server without it.
+  Future<Leaderboard> leaderboard({DateTime? date, int limit = 20}) async => Leaderboard.fromJson(
+    await client.get('$_v1/me/leaderboard', query: {'date': _day(date), 'limit': '$limit'}) as Map<String, dynamic>,
+  );
 
   // --- reference data ---
 
