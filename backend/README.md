@@ -103,7 +103,7 @@ an omitted date means "today" in the server's time zone.
 | `POST /api/v1/auth/signin` | `{email, password}` → token + user | |
 | `GET /api/v1/me`, `PATCH /api/v1/me` | Profile; PATCH any of `name, status, birth_date, sex, height_cm, weight_kg, life_stage, steps_target` | Profile |
 | `GET /api/v1/me/targets` | Daily goals from Package 5 by age, sex, life stage | Profile, Food, Home |
-| `PATCH /api/v1/me` (settings) | also `reminder_daily, reminder_bedtime, bedtime_time (HH:MM), weekly_summary, language (en/id), clear_steps_target` | Profile > Settings |
+| `PATCH /api/v1/me` (settings) | also `reminder_daily, reminder_bedtime, bedtime_time (HH:MM), weekly_summary, language (en/id), leaderboard_opt_in (true/false), clear_steps_target`. A field that is not sent stays as it is | Profile > Settings |
 | `GET /api/v1/me/summary?date=` | Day totals, goal progress, Health Score, stress and activity level, tip | Home, Food, Profile, AI Coach |
 | `GET /api/v1/me/analytics?from=&to=` | Per-day series and Health Score, balance, averages, % of targets, trends, AI Insights sentences, recommendation | Analytics, Food |
 | `GET /api/v1/me/leaderboard?date=&limit=20` | Daily Leaderboard: own rank, Daily Points with a per-goal breakdown, top `limit` rows (1-100), yesterday's rank; see [Daily Leaderboard](#daily-leaderboard) | Home, Leaderboard |
@@ -149,7 +149,8 @@ before sample players, then id.
 - Weights are `app_defaults` keys `leaderboard_weight_*` (provisional, DUMMY). If the six do not add up to 100
   the API uses 25/20/15/15/15/10 and logs one warning. `leaderboard_rank_by_health_score = 1` ranks by Health
   Score instead; `leaderboard_sample_players_enabled = 0` hides the sample players.
-- Others are on the board when they opted in (`users.leaderboard_opt_in`, default true) and have a profile.
+- Others are on the board when they opted in (`users.leaderboard_opt_in`, default true, changed with
+  `PATCH /api/v1/me`) and have a profile.
   The caller always gets `me`; an opted-out caller gets `me.rank = null`, no entries and no `yesterday`.
 - Others only ever see `display_name` (first word of the name plus the last word's initial), an
   `avatar_seed`, points and Health Score: never email, food, weight, sleep hours or stress levels.
