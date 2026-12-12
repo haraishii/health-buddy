@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../../features/leaderboard/data/leaderboard_models.dart';
 import 'api_client.dart';
 import 'api_models.dart';
 import 'health_buddy_api.dart';
@@ -53,6 +54,7 @@ class Session extends ChangeNotifier {
   Session({this.store = const SecureSessionStore(), ApiClient? client}) : api = HealthBuddyApi(client ?? ApiClient()) {
     // An expired token anywhere in the app sends the user back to the login screen.
     api.client.onUnauthorized = () => signOut();
+    api.onLogSaved = (points) => lastSavePoints.value = points;
   }
 
   final SessionStore store;
@@ -69,6 +71,10 @@ class Session extends ChangeNotifier {
 
   /// Bumped after every change (a logged meal, a profile edit, pull-to-refresh). Screens reload when it changes.
   final ValueNotifier<int> dataVersion = ValueNotifier<int>(0);
+
+  /// Daily Points before and after the latest successful log save, for the "+N pts" feedback on Home. It is set
+  /// before [dataChanged] runs. Null when the server did not send them; a failed save leaves it unchanged.
+  final ValueNotifier<PointsDelta?> lastSavePoints = ValueNotifier<PointsDelta?>(null);
 
   // Last successful response per request, so a screen opened again shows its data instantly
   // while fresh data loads in the background.
@@ -194,6 +200,7 @@ class Session extends ChangeNotifier {
     api.client.token = null;
     _user = null;
     _cache.clear();
+    lastSavePoints.value = null;
     await store.delete(_tokenKey);
     await store.delete(_userKey);
   }
