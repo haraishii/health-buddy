@@ -73,7 +73,8 @@ class Session extends ChangeNotifier {
   final ValueNotifier<int> dataVersion = ValueNotifier<int>(0);
 
   /// Daily Points before and after the latest successful log save, for the "+N pts" feedback on Home. It is set
-  /// before [dataChanged] runs. Null when the server did not send them; a failed save leaves it unchanged.
+  /// before [dataChanged] runs. Null when the server did not send them or answered too late, and again once Home
+  /// has shown them; a failed save leaves it unchanged.
   final ValueNotifier<PointsDelta?> lastSavePoints = ValueNotifier<PointsDelta?>(null);
 
   // Last successful response per request, so a screen opened again shows its data instantly
