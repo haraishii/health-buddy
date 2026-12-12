@@ -22,6 +22,8 @@ class HomeScreen extends StatelessWidget {
     return ApiBuilder<DaySummary>(
       cacheKey: 'summary:${apiDate(DateTime.now())}',
       load: (api) => api.summary(),
+      // The free Render server can take longer than one request's timeout to wake up.
+      retryAfter: const Duration(seconds: 5),
       loading: const SkeletonPage(
         children: [
           SkeletonCard(ring: true, lines: 2),

@@ -1,7 +1,9 @@
 import 'dart:convert';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:health_buddy/app/health_buddy_app.dart';
+import 'package:health_buddy/app/navigation/app_tab_controller.dart';
 import 'package:health_buddy/data/api/api_client.dart';
 import 'package:health_buddy/data/api/api_models.dart';
 import 'package:health_buddy/data/api/session.dart';
@@ -103,10 +105,10 @@ Future<void> settle(WidgetTester tester) async {
 }
 
 /// A session that is already signed in, talking to the fake backend instead of the network.
-Future<Session> signedInSession() async {
+Future<Session> signedInSession({http.Client? backend}) async {
   final session = Session(
     store: MemorySessionStore({'auth_token': 'test-token', 'auth_user': jsonEncode(_user)}),
-    client: ApiClient(baseUrl: 'http://test', httpClient: _fakeBackend()),
+    client: ApiClient(baseUrl: 'http://test', httpClient: backend ?? _fakeBackend()),
   );
   await session.restore();
   return session;
@@ -124,6 +126,41 @@ void main() {
     await settle(tester);
     expect(find.text('Health Score Trend'), findsOneWidget);
     expect(find.text('Your stress drops 20% on days you exercise.'), findsOneWidget);
+  });
+
+  testWidgets('Home retries once by itself after a network error, then shows the error', (tester) async {
+    currentTab.value = 0; // global: an earlier test may have left another tab open
+    final backend = _fakeBackend();
+    var calls = 0;
+    var awakeFrom = 2;
+    http.Client coldServer() => MockClient((request) async {
+      if (!request.url.path.endsWith('/me/summary')) return backend.get(request.url);
+      if (++calls < awakeFrom) throw http.ClientException('asleep');
+      return backend.get(request.url);
+    });
+
+    // The server wakes up in time for the retry: Home loads and the error never shows.
+    await tester.pumpWidget(HealthBuddyApp(session: await signedInSession(backend: coldServer())));
+    await settle(tester);
+    expect(calls, 1);
+    expect(find.text("Can't connect right now"), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+    await settle(tester);
+    expect(calls, 2);
+    expect(find.text('Try going to bed 30 minutes earlier tonight.'), findsOneWidget);
+
+    // It stays asleep: the error shows after the one retry, and nothing retries by itself.
+    await tester.pumpWidget(const SizedBox());
+    calls = 0;
+    awakeFrom = 100;
+    await tester.pumpWidget(HealthBuddyApp(session: await signedInSession(backend: coldServer())));
+    await settle(tester);
+    expect(find.text("Can't connect right now"), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+    await settle(tester);
+    expect(find.text("Can't connect right now"), findsOneWidget);
+    await tester.pump(const Duration(minutes: 2));
+    expect(calls, 2);
   });
 
   testWidgets('Signed out users see the login screen, and log out returns there', (tester) async {
