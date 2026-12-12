@@ -10,6 +10,7 @@ import '../../../../widgets/format.dart';
 import '../../../../widgets/skeleton.dart';
 import '../../../exercise/presentation/pages/log_exercise_screen.dart';
 import '../../../food/presentation/pages/scan_meal_screen.dart';
+import '../../../leaderboard/presentation/leaderboard_bar.dart';
 import '../../../profile/presentation/pages/edit_profile_screen.dart';
 import '../../../stress/presentation/pages/stress_check_screen.dart';
 
@@ -24,6 +25,7 @@ class HomeScreen extends StatelessWidget {
       loading: const SkeletonPage(
         children: [
           SkeletonCard(ring: true, lines: 2),
+          SkeletonBox(height: 63, radius: 16),
           SkeletonCard(lines: 7),
           SkeletonCard(lines: 3),
           SkeletonCard(lines: 2),
@@ -263,6 +265,9 @@ class _HomeBody extends StatelessWidget {
                 ),
               ),
             ),
+
+            // Leaderboard
+            FadeUp(delayMs: 90, child: LeaderboardBar(profileComplete: summary.targetsError == null)),
 
             // Today's goals
             FadeUp(

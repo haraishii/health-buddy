@@ -20,12 +20,16 @@ class ApiBuilder<T extends Object> extends StatefulWidget {
     required this.load,
     required this.builder,
     required this.loading,
+    this.errorBuilder,
   });
 
   final String cacheKey;
   final Future<T> Function(HealthBuddyApi api) load;
   final Widget Function(BuildContext context, T data) builder;
   final Widget loading;
+
+  /// Replaces the [ErrorState] card where it does not fit, e.g. in a slim bar.
+  final Widget Function(BuildContext context, VoidCallback retry)? errorBuilder;
 
   @override
   State<ApiBuilder<T>> createState() => _ApiBuilderState<T>();
@@ -109,7 +113,10 @@ class _ApiBuilderState<T extends Object> extends State<ApiBuilder<T>> {
       // Stale data stays on screen if a background refresh fails.
       (child, state) = (widget.builder(context, data), 'data');
     } else if (_error != null) {
-      (child, state) = (ErrorState(message: _error!, network: _networkError, onRetry: _retry), 'error');
+      final error =
+          widget.errorBuilder?.call(context, _retry) ??
+          ErrorState(message: _error!, network: _networkError, onRetry: _retry);
+      (child, state) = (error, 'error');
     } else {
       (child, state) = (widget.loading, 'loading');
     }

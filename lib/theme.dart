@@ -14,6 +14,7 @@ class AppColors {
 
   static const green = Color(0xFF16A34A);
   static const greenDark = Color(0xFF15803D);
+  static const greenDeep = Color(0xFF14532D);
   static const greenSoft = Color(0xFFE8F7EC);
   static const greenTint = Color(0xFFDCF3E2);
   static const greenBubble = Color(0xFFE3F6E8);
