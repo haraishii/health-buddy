@@ -104,7 +104,7 @@ class _Board extends StatelessWidget {
                   if (rank == null)
                     const _Note(
                       Icons.visibility_off_outlined,
-                      'You are hidden from the ranking. Your points still count for you.',
+                      'You are hidden from the ranking. Your own points still count.',
                     ),
                   // "Start climbing" makes no sense without a rank.
                   if (hint != null && (rank != null || !profileComplete)) _Note(Icons.lightbulb_outline_rounded, hint),

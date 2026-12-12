@@ -101,7 +101,7 @@ an omitted date means "today" in the server's time zone.
 |---|---|---|
 | `POST /api/v1/auth/signup` | `{email, password, name}` → token + user | |
 | `POST /api/v1/auth/signin` | `{email, password}` → token + user | |
-| `GET /api/v1/me`, `PATCH /api/v1/me` | Profile; PATCH any of `name, status, birth_date, sex, height_cm, weight_kg, life_stage, steps_target` | Profile |
+| `GET /api/v1/me`, `PATCH /api/v1/me` | Profile and settings, including `leaderboard_opt_in`; PATCH any of `name, status, birth_date, sex, height_cm, weight_kg, life_stage, steps_target` | Profile |
 | `GET /api/v1/me/targets` | Daily goals from Package 5 by age, sex, life stage | Profile, Food, Home |
 | `PATCH /api/v1/me` (settings) | also `reminder_daily, reminder_bedtime, bedtime_time (HH:MM), weekly_summary, language (en/id), leaderboard_opt_in (true/false), clear_steps_target`. A field that is not sent stays as it is | Profile > Settings |
 | `GET /api/v1/me/summary?date=` | Day totals, goal progress, Health Score, stress and activity level, tip | Home, Food, Profile, AI Coach |
@@ -131,34 +131,28 @@ computed, so clients must treat it as optional. Saving the same photo batch agai
 
 ### Daily Leaderboard
 
-`GET /api/v1/me/leaderboard` ranks the day's players by Daily Points (0-100), earned by reaching the user's
-own targets; more than the target earns nothing extra. Ties go to the higher Health Score, then real users
-before sample players, then id.
+`GET /api/v1/me/leaderboard` ranks the day's players by Daily Points (0-100). The points table, ranking and tie
+order, sample score formula, privacy rules and known limitations are in
+[docs/leaderboard.md](../docs/leaderboard.md).
 
-| Goal | Points | Rule |
-|---|---|---|
-| Exercise | 25 | minutes / `exercise_minutes_target` (30), capped at 100% |
-| Protein | 20 | protein / the user's target, capped |
-| Steps | 15 | steps / the user's steps target (default 8,000), capped |
-| Water | 15 | water / the user's target, capped |
-| Sleep | 15 | the Health Score sleep part, scaled to 15 |
-| Stress check-in | 10 | any stress log that day; the rating does not matter |
+- `date` is the app's local date (like the other endpoints). `limit` is 1-100; anything else means 20.
+- `resets_at` is 00:00 Asia/Jakarta after `date`.
+- `me` is always the caller, with the points per goal in `breakdown`. An opted-out caller gets `me.rank = null`,
+  no `entries` and `yesterday = null`.
+- `entries` holds the top `limit` rows. Sample players have `is_sample: true`.
+- `yesterday` is also null when the account was created on the ranked day (or later).
 
-- Protein, water and sleep need a complete profile (birth date and sex); exercise, steps and stress score
-  without one.
-- Weights are `app_defaults` keys `leaderboard_weight_*` (provisional, DUMMY). If the six do not add up to 100
-  the API uses 25/20/15/15/15/10 and logs one warning. `leaderboard_rank_by_health_score = 1` ranks by Health
-  Score instead; `leaderboard_sample_players_enabled = 0` hides the sample players.
-- Others are on the board when they opted in (`users.leaderboard_opt_in`, default true, changed with
-  `PATCH /api/v1/me`) and have a profile.
-  The caller always gets `me`; an opted-out caller gets `me.rank = null`, no entries and no `yesterday`.
-- Others only ever see `display_name` (first word of the name plus the last word's initial), an
-  `avatar_seed`, points and Health Score: never email, food, weight, sleep hours or stress levels.
-- The 19 sample players come from `leaderboard_sample_players` (migration 0007, DUMMY data) and always have
-  `is_sample: true`. Their points grow during the day in Asia/Jakarta and are the same for every caller.
-- `date` is the app's local date (like the other endpoints); `resets_at` is 00:00 after it in Asia/Jakarta.
-  `yesterday` is recomputed on request, so it is null for accounts created on the ranked day.
-- The board is computed on request (a few queries per player), which is fine below about 100 users.
+Opt-in is `users.leaderboard_opt_in` (default true): `GET /api/v1/me` returns it and `PATCH /api/v1/me` changes it.
+
+Migration `0007_leaderboard.sql` adds that column and the `leaderboard_sample_players` table with its 19 DUMMY players.
+Seed `0004_leaderboard_dummy.sql` adds these `app_defaults` rows; a key that is missing uses the same default in the Go
+code, so the leaderboard also works without the seed. Changes to the rows apply from the next request.
+
+| `app_defaults` key | Meaning |
+|---|---|
+| `leaderboard_weight_exercise`, `leaderboard_weight_protein`, `leaderboard_weight_steps`, `leaderboard_weight_water`, `leaderboard_weight_sleep`, `leaderboard_weight_stress` | Maximum points per goal (provisional, DUMMY). They must add up to 100, otherwise the [defaults](../docs/leaderboard.md#points) are used |
+| `leaderboard_rank_by_health_score` | `0` (default) ranks by Daily Points, `1` by Health Score |
+| `leaderboard_sample_players_enabled` | `1` (default) shows the sample players, `0` hides them |
 
 Example, shortened (the real `breakdown` has all six goals and `entries` has every row up to `limit`):
 
@@ -212,5 +206,6 @@ experts decide (open question 4 in the brief). Each part is 0-100: nutrition (pr
 target), sleep (inside the recommended range), stress (10 = 0 points), exercise (steps vs target and
 minutes vs `exercise_minutes_target`). See `internal/api/insights.go`.
 
-The AI Coach is rule-based: answers are built from the user's last 7 days, the tip library and the
-sentence templates. There is no free-form AI model yet.
+The AI Coach answers with an Ollama model when one is configured (see [AI Coach model](#ai-coach-model-ollama)).
+Without one, or when the model fails, answers are rule-based: built from the user's last 7 days, the tip library and
+the sentence templates.

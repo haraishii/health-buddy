@@ -169,7 +169,7 @@ void main() {
 
   testWidgets('opted out: own points and breakdown, a note, and no list', (tester) async {
     await _pumpScreen(tester, () => _json(_board(rank: null, points: 0)));
-    expect(find.textContaining('You are hidden from the ranking'), findsOneWidget);
+    expect(find.text('You are hidden from the ranking. Your own points still count.'), findsOneWidget);
     expect(find.text('0 / 100 pts'), findsOneWidget);
     expect(find.text('15 / 20'), findsOneWidget);
     expect(find.text('Sample'), findsNothing);

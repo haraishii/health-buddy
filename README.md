@@ -2,7 +2,7 @@
 
 A wellness app for students: Health Score, weekly analytics, an AI Coach, and logs for food, stress and exercise.
 
-> **Status: connected to the Go backend (October 2026).** Every screen reads its data from the API in `backend/` (sign in, Home, Analytics, AI Coach, Food, Scan Meal, Stress Check, Log Exercise, Profile). The backend's reference data is still DUMMY until the team delivers the data packages. Photo recognition and camera barcode scanning are not built yet.
+> **Status: connected to the Go backend (October 2026).** Every screen reads its data from the API in `backend/` (sign in, Home, Analytics, AI Coach, Food, Scan Meal, Stress Check, Log Exercise, Profile). The backend's reference data is still DUMMY until the team delivers the data packages. Camera barcode scanning is not built yet (type the number instead).
 
 ## Running the app
 
@@ -30,6 +30,19 @@ Seeing *"JDK 17 or higher is required"*? That comes from the Java extension, not
 
 Build an APK: `flutter build apk --release` → `build/app/outputs/flutter-apk/app-release.apk`
 
+## Daily Leaderboard
+
+Players earn up to 100 Daily Points by reaching their own goals for exercise, protein, steps, water and sleep, and by
+doing a stress check-in. The ranking starts again every day.
+
+- **Home:** the bar under the Health Score shows your rank and points. Tap it to open the Leaderboard screen.
+- **Leaderboard screen:** the top 10, your own position and yesterday's result. **How points work** opens a sheet with
+  your points per goal.
+- **Profile:** the **Show me on the leaderboard** switch hides you from other players.
+
+The players tagged "Sample" are DUMMY demo data, not real people. Points, ranking, privacy rules and known limitations:
+[docs/leaderboard.md](docs/leaderboard.md).
+
 ## Team
 
 | Name | Role | Screens |
@@ -42,19 +55,18 @@ Build an APK: `flutter build apk --release` → `build/app/outputs/flutter-apk/a
 
 ```
 lib/
-  main.dart            App entry point + tab bar           (Erwin)
+  main.dart            App entry point                     (Erwin)
+  app/                 App setup, sign-in check, tab bar   (Erwin)
   theme.dart           Colors, font, motion curves         (Erwin)
-  data/
-    models.dart        Data classes                        (Teresa)
-    dummy_data.dart    ALL sample data lives here          (Teresa)
+  data/api/            API client, data classes, session
   widgets/
     common.dart        Cards, buttons, progress bar, toast (Erwin)
     charts.dart        Score ring, line, bar, radar charts (Teresa)
     animated.dart      FadeUp, PressScale, mascot          (Fadhil)
-  screens/             One file per screen
+  features/            One folder per feature (home, food, leaderboard, ...)
 assets/fonts/          Figtree (OFL license)
-docs/                  Timeline PDF, setup guide, design links
-tool/make_dartpad.py   Builds a single-file version for dartpad.dev
+docs/                  Timeline PDF, setup guide, design links, leaderboard rules
+tool/make_dartpad.py   Single-file build for dartpad.dev (does not work with the current folders yet)
 ```
 
 ## Timeline
