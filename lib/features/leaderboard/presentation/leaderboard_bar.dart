@@ -1,62 +1,29 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
-import '../../../data/api/api_models.dart';
 import '../../../theme.dart';
-import '../../../widgets/api_builder.dart';
 import '../../../widgets/common.dart';
 import '../../../widgets/skeleton.dart';
 import '../data/leaderboard_models.dart';
+import 'leaderboard_builder.dart';
 import 'pages/leaderboard_screen.dart';
-
-/// "6h 12m", or "12m" in the last hour. Null when the time is unknown or has passed.
-String? resetCountdown(DateTime? resetsAt, DateTime now) {
-  final left = resetsAt?.difference(now);
-  if (left == null || left <= Duration.zero) return null;
-  final hours = left.inHours;
-  final minutes = left.inMinutes % 60;
-  if (hours > 0) return '${hours}h ${minutes}m';
-  return minutes > 0 ? '${minutes}m' : '1m';
-}
 
 /// Slim bar on Home with the user's place in today's ranking; a tap opens the full ranking.
 ///
 /// It loads apart from the rest of Home, so a slow or failing leaderboard only shows inside the bar.
-class LeaderboardBar extends StatefulWidget {
+class LeaderboardBar extends StatelessWidget {
   const LeaderboardBar({super.key, required this.profileComplete});
 
   /// False when the server could not compute targets: protein, water and sleep then earn no points.
   final bool profileComplete;
 
   @override
-  State<LeaderboardBar> createState() => _LeaderboardBarState();
-}
-
-class _LeaderboardBarState extends State<LeaderboardBar> {
-  late final Timer _minute;
-
-  @override
-  void initState() {
-    super.initState();
-    // Keeps the countdown right while Home stays open, and loads the new day's ranking after midnight.
-    _minute = Timer.periodic(const Duration(minutes: 1), (_) => setState(() {}));
-  }
-
-  @override
-  void dispose() {
-    _minute.cancel();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    return ApiBuilder<Leaderboard>(
-      cacheKey: 'leaderboard:${apiDate(DateTime.now())}',
-      load: (api) => api.leaderboard(),
+    return LeaderboardBuilder(
       loading: const _LoadingBar(),
+      // The free Render server can take longer than one request's timeout to wake up.
+      retryAfter: const Duration(seconds: 5),
       errorBuilder: (context, retry) => _ErrorBar(onRetry: retry),
-      builder: (context, board) => _LoadedBar(board: board, profileComplete: widget.profileComplete),
+      builder: (context, board) => _LoadedBar(board: board, profileComplete: profileComplete),
     );
   }
 }
@@ -116,11 +83,7 @@ class _LoadedBar extends StatelessWidget {
       subtitle = null;
       label = 'Daily leaderboard, $points points, hidden from the ranking. Open full ranking';
     } else {
-      final hint = !profileComplete
-          ? 'Finish your profile to earn protein, water and sleep points'
-          : points == 0
-          ? 'Log water, steps or a workout to start climbing'
-          : null;
+      final hint = leaderboardHint(points: points, profileComplete: profileComplete);
       final countdown = resetCountdown(board.resetsAt, DateTime.now());
       title = '#$rank of ${board.totalPlayers} today · $points pts';
       subtitle = hint ?? (countdown == null ? 'Daily ranking' : 'Daily ranking · resets in $countdown');
@@ -134,7 +97,7 @@ class _LoadedBar extends StatelessWidget {
     final soft = zero ? AppColors.muted : AppColors.greenDeep;
     return PressScale(
       label: label,
-      onTap: () => Navigator.of(context).push(slideRoute<void>(const LeaderboardScreen())),
+      onTap: () => Navigator.of(context).push(slideRoute<void>(LeaderboardScreen(profileComplete: profileComplete))),
       child: ExcludeSemantics(
         child: _BarShape(
           color: zero ? AppColors.card : AppColors.greenTint,
