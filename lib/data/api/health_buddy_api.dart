@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import '../../features/leaderboard/data/leaderboard_models.dart';
@@ -20,9 +21,17 @@ class HealthBuddyApi {
   void Function(PointsDelta? points)? onLogSaved;
 
   /// Waits for a log save on [day], reports its points to [onLogSaved] and returns the response.
+  /// An answer after more than 3 s reports no points: "+N pts" would come too late to feel like feedback.
   Future<dynamic> _saveLog(String day, Future<dynamic> request) async {
-    final response = await request;
-    onLogSaved?.call(PointsDelta.fromSave(response, date: day));
+    var late = false;
+    final limit = Timer(const Duration(seconds: 3), () => late = true);
+    final dynamic response;
+    try {
+      response = await request;
+    } finally {
+      limit.cancel();
+    }
+    onLogSaved?.call(late ? null : PointsDelta.fromSave(response, date: day));
     return response;
   }
 

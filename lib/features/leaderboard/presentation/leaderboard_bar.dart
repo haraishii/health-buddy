@@ -1,5 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../../../data/api/api_models.dart';
+import '../../../data/api/session.dart';
 import '../../../theme.dart';
 import '../../../widgets/common.dart';
 import '../../../widgets/skeleton.dart';
@@ -66,38 +70,133 @@ class _BarShape extends StatelessWidget {
   }
 }
 
-class _LoadedBar extends StatelessWidget {
+class _LoadedBar extends StatefulWidget {
   const _LoadedBar({required this.board, required this.profileComplete});
 
   final Leaderboard board;
   final bool profileComplete;
 
   @override
+  State<_LoadedBar> createState() => _LoadedBarState();
+}
+
+/// Shows what changed since the user last looked at the bar: a "+N pts" chip after a save, the points counting up
+/// and a better rank. While another page covers Home the old numbers stay, so the changes play once Home is back.
+class _LoadedBarState extends State<_LoadedBar> {
+  static const _chipTime = Duration(milliseconds: 1200);
+  static const _rankUpTime = Duration(seconds: 2);
+
+  Session? _session;
+  late Leaderboard _board = widget.board;
+  bool? _visible;
+  Timer? _uncovering;
+
+  int? _gained;
+  int _chips = 0;
+  Timer? _chipTimer;
+
+  int? _rankBefore;
+  Timer? _rankTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    // Points saved on another tab are waiting when Home opens again.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _catchUp());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final session = SessionScope.of(context);
+    if (session != _session) {
+      _session?.lastSavePoints.removeListener(_onPoints);
+      _session = session..lastSavePoints.addListener(_onPoints);
+    }
+    final visible = ModalRoute.isCurrentOf(context) ?? true;
+    if (visible == _visible) return;
+    _uncovering?.cancel();
+    // Let the page on top slide away first.
+    if (visible && _visible != null) _uncovering = Timer(Motion.push, _catchUp);
+    _visible = visible;
+  }
+
+  @override
+  void didUpdateWidget(_LoadedBar old) {
+    super.didUpdateWidget(old);
+    if (_canShow) _takeBoard();
+  }
+
+  @override
+  void dispose() {
+    _session?.lastSavePoints.removeListener(_onPoints);
+    _uncovering?.cancel();
+    _chipTimer?.cancel();
+    _rankTimer?.cancel();
+    super.dispose();
+  }
+
+  bool get _canShow => _visible == true && !(_uncovering?.isActive ?? false);
+
+  void _onPoints() {
+    if (_session!.lastSavePoints.value != null) _catchUp();
+  }
+
+  void _catchUp() {
+    if (!mounted || !_canShow) return;
+    setState(_takeBoard);
+    final points = _session!.lastSavePoints.value;
+    if (points == null) return;
+    _session!.lastSavePoints.value = null; // shown at most once
+    if (points.gained <= 0 || points.date != apiDate(DateTime.now())) return;
+    _chipTimer?.cancel();
+    _chipTimer = Timer(_chipTime, () => setState(() => _gained = null));
+    setState(() {
+      _gained = points.gained;
+      _chips++;
+    });
+  }
+
+  void _takeBoard() {
+    final before = _board, now = widget.board;
+    if (identical(before, now)) return;
+    _board = now;
+    final from = before.me.rank, to = now.me.rank;
+    if (from == to && before.date == now.date) return;
+    _rankTimer?.cancel();
+    _rankBefore = null;
+    if (from != null && to != null && to < from && before.date == now.date) {
+      _rankBefore = from;
+      _rankTimer = Timer(_rankUpTime, () => setState(() => _rankBefore = null));
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final LeaderboardMe(:rank, :points) = board.me;
-    final String title;
+    final LeaderboardMe(:rank, :points) = _board.me;
+    final total = _board.totalPlayers;
     final String? subtitle;
     final String label;
     if (rank == null) {
-      title = '$points pts today · hidden from the ranking';
       subtitle = null;
       label = 'Daily leaderboard, $points points, hidden from the ranking. Open full ranking';
     } else {
-      final hint = leaderboardHint(points: points, profileComplete: profileComplete);
-      final countdown = resetCountdown(board.resetsAt, DateTime.now());
-      title = '#$rank of ${board.totalPlayers} today · $points pts';
+      final hint = leaderboardHint(points: points, profileComplete: widget.profileComplete);
+      final countdown = resetCountdown(_board.resetsAt, DateTime.now());
       subtitle = hint ?? (countdown == null ? 'Daily ranking' : 'Daily ranking · resets in $countdown');
       label =
-          'Daily leaderboard, rank $rank of ${board.totalPlayers}, $points points. '
+          'Daily leaderboard, rank $rank of $total, $points points. '
           '${hint == null ? '' : '$hint. '}Open full ranking';
     }
 
     final zero = points == 0;
     final strong = zero ? AppColors.text : AppColors.greenDeep;
     final soft = zero ? AppColors.muted : AppColors.greenDeep;
-    return PressScale(
+    final bar = PressScale(
       label: label,
-      onTap: () => Navigator.of(context).push(slideRoute<void>(LeaderboardScreen(profileComplete: profileComplete))),
+      onTap: () =>
+          Navigator.of(context)
+              .push(fadeSlideRoute<void>(context, LeaderboardScreen(profileComplete: widget.profileComplete))),
       child: ExcludeSemantics(
         child: _BarShape(
           color: zero ? AppColors.card : AppColors.greenTint,
@@ -109,8 +208,18 @@ class _LoadedBar extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: ts(_title, FontWeight.w800, strong).copyWith(height: _lineHeight)),
-                  if (subtitle != null)
+                  _CountUp(
+                    value: points,
+                    builder: (shown) => Text(
+                      rank == null
+                          ? '$shown pts today · hidden from the ranking'
+                          : '#$rank of $total today · $shown pts',
+                      style: ts(_title, FontWeight.w800, strong).copyWith(height: _lineHeight),
+                    ),
+                  ),
+                  if (_rankBefore case final before?)
+                    _RankUp(from: before, to: rank!)
+                  else if (subtitle != null)
                     Text(subtitle, style: ts(_subtitle, FontWeight.w500, soft).copyWith(height: _lineHeight)),
                 ],
               ),
@@ -118,6 +227,104 @@ class _LoadedBar extends StatelessWidget {
             Icon(Icons.chevron_right_rounded, size: 22, color: soft),
           ],
         ),
+      ),
+    );
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        bar,
+        // On the top edge, over the gap above the bar, so it never changes the bar's height or hides the points.
+        if (_gained case final gained?)
+          Positioned(
+            top: 0,
+            right: 12,
+            child: IgnorePointer(
+              child: ExcludeSemantics(
+                child: _PointsChip(gained, key: ValueKey(_chips), time: _chipTime),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Counts up to a higher [value] in 600 ms. A lower value, or "reduce motion", changes at once.
+class _CountUp extends StatefulWidget {
+  const _CountUp({required this.value, required this.builder});
+
+  final int value;
+  final Widget Function(int shown) builder;
+
+  @override
+  State<_CountUp> createState() => _CountUpState();
+}
+
+class _CountUpState extends State<_CountUp> {
+  bool _up = false;
+
+  @override
+  void didUpdateWidget(_CountUp old) {
+    super.didUpdateWidget(old);
+    if (widget.value != old.value) _up = widget.value > old.value;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<int>(
+      tween: IntTween(begin: widget.value, end: widget.value),
+      duration: _up && !reduceMotion(context) ? const Duration(milliseconds: 600) : Duration.zero,
+      curve: Curves.easeOut,
+      builder: (context, shown, _) => widget.builder(shown),
+    );
+  }
+}
+
+/// "#5 to #4", in place of the second line for a moment.
+class _RankUp extends StatelessWidget {
+  const _RankUp({required this.from, required this.to});
+
+  final int from;
+  final int to;
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeUp(
+      offset: const Offset(0, 6),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        decoration: BoxDecoration(color: AppColors.greenDark, borderRadius: BorderRadius.circular(6)),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 3,
+          children: [
+            const Icon(Icons.arrow_upward_rounded, size: 12, color: Colors.white),
+            Text('#$from to #$to', style: ts(_subtitle, FontWeight.w700, Colors.white).copyWith(height: _lineHeight)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Rises and fades out over [time]; stands still under "reduce motion". The bar removes it after [time].
+class _PointsChip extends StatelessWidget {
+  const _PointsChip(this.gained, {super.key, required this.time});
+
+  final int gained;
+  final Duration time;
+
+  @override
+  Widget build(BuildContext context) {
+    final chip = Pill('+$gained pts', color: Colors.white, bg: AppColors.greenDark);
+    // Positions are in chip heights above the bar's top edge.
+    if (reduceMotion(context)) return FractionalTranslation(translation: const Offset(0, -0.7), child: chip);
+    return Reveal(
+      duration: time,
+      curve: Curves.linear,
+      builder: (context, t) => Opacity(
+        opacity: t < 0.15 ? t / 0.15 : (t < 0.6 ? 1 : (1 - t) / 0.4),
+        child: FractionalTranslation(translation: Offset(0, -0.6 - 0.8 * Curves.easeOut.transform(t)), child: chip),
       ),
     );
   }

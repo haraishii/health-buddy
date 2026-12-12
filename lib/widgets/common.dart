@@ -542,6 +542,25 @@ Route<T> slideRoute<T>(Widget page) {
   );
 }
 
+/// Push with a fade and a short slide from the right (300 ms). Only a quick fade under "reduce motion".
+Route<T> fadeSlideRoute<T>(BuildContext context, Widget page) {
+  final still = reduceMotion(context);
+  return PageRouteBuilder<T>(
+    transitionDuration: still ? Motion.fast : Motion.push,
+    reverseTransitionDuration: still ? Motion.fast : const Duration(milliseconds: 260),
+    pageBuilder: (context, animation, secondaryAnimation) => page,
+    transitionsBuilder: (context, animation, secondaryAnimation, child) {
+      final a = CurvedAnimation(parent: animation, curve: Curves.easeOut, reverseCurve: Curves.easeIn);
+      final fade = FadeTransition(opacity: a, child: child);
+      if (still) return fade;
+      return SlideTransition(
+        position: Tween<Offset>(begin: const Offset(0.2, 0), end: Offset.zero).animate(a),
+        child: fade,
+      );
+    },
+  );
+}
+
 /// Dark toast with a check icon (slides up 250 ms, hides after 2.4 s).
 void showToast(BuildContext context, String message, {IconData icon = Icons.check_circle_rounded}) {
   final messenger = ScaffoldMessenger.of(context);
